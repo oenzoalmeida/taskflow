@@ -307,11 +307,11 @@ async function bootstrapDemoUsers() {
 
 export default app;
 
-// O servidor só sobe quando o arquivo é executado diretamente (node server.js —
+// O servidor só sobe quando o arquivo é executado diretamente (node server.js,
 // modo Render/local). Detecção pela comparação canônica entre import.meta.url e
 // process.argv[1] via pathToFileURL (padrão do Node para "main module" em ESM,
-// portável entre SOs). Quando o módulo é apenas importado — caso do handler
-// serverless api/index.js na Vercel — nada escuta porta; o app só é exportado.
+// portável entre SOs). Quando o módulo é apenas importado, caso do handler
+// serverless api/index.js na Vercel, nada escuta porta; o app só é exportado.
 const isDirectRun = typeof process.argv[1] === 'string'
   && import.meta.url === pathToFileURL(process.argv[1]).href;
 

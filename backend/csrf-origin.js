@@ -8,7 +8,7 @@
 //
 // Requisições sem cookie (ex.: login/register) e métodos seguros (GET/HEAD/
 // OPTIONS) não são afetados. Sem Origin nem Referer (clientes fora do
-// navegador, como curl/testes), a requisição passa — navegadores sempre
+// navegador, como curl/testes), a requisição passa: navegadores sempre
 // enviam Origin em mutações cross-site, então o vetor de CSRF real fica coberto.
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 

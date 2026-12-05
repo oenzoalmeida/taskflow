@@ -103,7 +103,7 @@ td { color:#e2e8f0; }
 
 /* ---------- polimento de interface e movimento ----------
    Referência de design: princípios de "fluid interfaces" das palestras de design da
-   Apple na WWDC — resposta imediata ao toque, animações curtas e com propósito.
+   Apple na WWDC: resposta imediata ao toque, animações curtas e com propósito.
    Só transform/opacity; tudo respeita prefers-reduced-motion.
    Nenhuma biblioteca nova, nenhuma funcionalidade alterada. */
 :root{--ease-out:cubic-bezier(.22,.61,.36,1)}

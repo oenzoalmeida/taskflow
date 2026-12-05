@@ -1,6 +1,6 @@
 // Testes funcionais do CRUD de tarefas e do isolamento de dados entre contas.
 // Sobem o servidor real (processo filho de server.js) contra o PostgreSQL de
-// teste definido em DATABASE_URL — nunca contra produção. O filho é encerrado
+// teste definido em DATABASE_URL, nunca contra produção. O filho é encerrado
 // ao final, então nenhuma conexão fica aberta no processo do test runner.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -90,7 +90,7 @@ test.after(async () => {
   // As tentativas de autenticação destes testes consomem a quota do limitador
   // (tabela auth_rate_limit, chaveada por IP e compartilhada com o servidor do
   // passo de smoke do CI). Limpa as linhas para deixar a quota zerada para os
-  // passos seguintes — o banco é exclusivo de teste/CI, nunca produção.
+  // passos seguintes: o banco é exclusivo de teste/CI, nunca produção.
   const cleanup = new pg.Pool({ connectionString: databaseUrl, max: 1 });
   try { await cleanup.query('DELETE FROM auth_rate_limit'); }
   finally { await cleanup.end(); }

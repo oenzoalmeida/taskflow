@@ -15,3 +15,10 @@ test('senha temporária tem tamanho, variedade e é única', () => {
 test('rejeita tamanho curto demais', () => {
   assert.ok(generateTemporaryPassword(12).length === 12);
 });
+import { isStrongTemporaryPassword } from './temp-password.js';
+test('valida senha temporária digitada pelo admin', () => {
+  assert.equal(isStrongTemporaryPassword(generateTemporaryPassword()), true);
+  for (const bad of ['', 'curta1!A', 'semsimbolo1234567ABC', 'SEMMINUSCULA1234!!!!', 'semmaiuscula1234!!!!', 'SemDigitosAqui!!!!!!!', null, undefined, 1234, 'A1!a'.repeat(40)]) {
+    assert.equal(isStrongTemporaryPassword(bad), false);
+  }
+});

@@ -367,6 +367,15 @@ backToTasks.addEventListener('click', () => {
 });
 
 function renderUsers(users) {
+  if (!document.getElementById('tempPw')) {
+    const input = document.createElement('input');
+    input.type = 'password';
+    input.id = 'tempPw';
+    input.autocomplete = 'new-password';
+    input.placeholder = 'Senha temporária (opcional, 16+ caracteres)';
+    input.setAttribute('aria-label', 'Senha temporária definida pelo administrador (opcional)');
+    $('usersTable').closest('table').before(input);
+  }
   $('usersTable').innerHTML = '';
   users.forEach(item => {
     const tr = document.createElement('tr');
@@ -386,15 +395,19 @@ function renderUsers(users) {
   document.querySelectorAll('.user-reset').forEach(button => button.addEventListener('click', async () => {
     if (!confirm('Gerar uma nova senha temporária para esta conta? As sessões atuais dela serão encerradas.')) return;
     try {
-      const result = await api(`/api/admin/users/${button.dataset.id}/reset-password`, { method: 'POST' });
-      showTempPassword(result.user.email, result.temporary_password);
+      const pw = document.getElementById('tempPw');
+      const typed = pw && pw.value ? pw.value : undefined;
+      const result = await api(`/api/admin/users/${button.dataset.id}/reset-password`, { method: 'POST', body: JSON.stringify(typed === undefined ? {} : { temporary_password: typed }) });
+      if (pw) pw.value = '';
+      if (result.temporary_password) showTempPassword(result.user.email, result.temporary_password);
+      else showNotice(`Senha temporária definida para ${result.user.email}. Troca obrigatória no primeiro acesso.`);
     } catch (error) {
       showTaskError(error.message);
     }
   }));
 }
 
-function showTempPassword(email, password) {
+function showNotice(text) {
   let box = document.getElementById('tempPasswordNotice');
   if (!box) {
     box = document.createElement('p');
@@ -402,8 +415,12 @@ function showTempPassword(email, password) {
     box.setAttribute('role', 'status');
     $('usersTable').closest('table').before(box);
   }
-  box.textContent = `Senha temporária de ${email}: ${password}. Aparece só agora e some em 60 segundos. A pessoa precisa trocá-la no primeiro acesso.`;
+  box.textContent = text;
   setTimeout(() => { box.textContent = ''; }, 60000);
+}
+
+function showTempPassword(email, password) {
+  showNotice(`Senha temporária de ${email}: ${password}. Aparece só agora e some em 60 segundos. A pessoa precisa trocá-la no primeiro acesso.`);
 }
 
 function escapeHtml(value) {

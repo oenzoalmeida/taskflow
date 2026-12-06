@@ -13,3 +13,11 @@ export function generateTemporaryPassword(length = 20) {
   }
   return chars.join('');
 }
+
+// Senha temporária digitada pelo admin (ex.: preenchida a partir do cofre):
+// 16 a 128 caracteres, com maiúscula, minúscula, dígito e símbolo.
+export function isStrongTemporaryPassword(value) {
+  return typeof value === 'string'
+    && value.length >= 16 && value.length <= 128
+    && /[A-Z]/.test(value) && /[a-z]/.test(value) && /[0-9]/.test(value) && /[^A-Za-z0-9]/.test(value);
+}

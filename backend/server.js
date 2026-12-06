@@ -5,7 +5,7 @@ import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import { csrfOriginReferer } from './csrf-origin.js';
 import bcrypt from 'bcryptjs';
-import { generateTemporaryPassword } from './temp-password.js';
+import { generateTemporaryPassword, isStrongTemporaryPassword } from './temp-password.js';
 import jwt from 'jsonwebtoken';
 import pg from 'pg';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -261,13 +261,18 @@ app.patch('/api/admin/users/:id', requireAuth, requireAdmin, asyncHandler(async 
 // Recuperação segura sem e-mail: o admin gera uma senha temporária exclusiva.
 // A conta passa a exigir troca no próximo acesso e as sessões antigas caem.
 app.post('/api/admin/users/:id/reset-password', requireAuth, requireAdmin, asyncHandler(async (req, res) => {
-  const temp = generateTemporaryPassword();
+  // Senha digitada pelo admin (opcional): nunca é devolvida na resposta.
+  const supplied = req.body?.temporary_password;
+  if (supplied !== undefined && !isStrongTemporaryPassword(supplied)) {
+    return res.status(400).json({ error: 'A senha temporária precisa ter de 16 a 128 caracteres, com maiúscula, minúscula, número e símbolo' });
+  }
+  const temp = supplied ?? generateTemporaryPassword();
   const { rows } = await pool.query(
     `UPDATE users SET password_hash=$1, must_change_password=true, auth_version=auth_version+1
      WHERE id=$2 RETURNING id,name,email,role,active,must_change_password`,
     [await bcrypt.hash(temp, 12), req.params.id]);
   if (!rows[0]) return res.status(404).json({ error: 'Usuário não encontrado' });
-  res.set('Cache-Control', 'no-store').json({ user: rows[0], temporary_password: temp });
+  res.set('Cache-Control', 'no-store').json(supplied === undefined ? { user: rows[0], temporary_password: temp } : { user: rows[0] });
 }));
 app.post('/api/admin/users/:id/revoke-sessions', requireAuth, requireAdmin, asyncHandler(async (req, res) => {
   const { rows } = await pool.query('UPDATE users SET auth_version=auth_version+1 WHERE id=$1 RETURNING id', [req.params.id]);

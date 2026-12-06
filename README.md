@@ -98,3 +98,23 @@ O título de uma tarefa pode ser editado depois da criação (botão "Editar" na
 ## Autor
 
 Enzo Almeida
+
+## Variáveis de ambiente do backend
+
+Somente nomes e comportamento. Os valores ficam no cofre de senhas e nas variáveis do provedor de hospedagem, nunca no repositório.
+
+| Variável | Uso | Padrão no código |
+| --- | --- | --- |
+| `DATABASE_URL` | Conexão com o PostgreSQL. | Sem padrão |
+| `DATABASE_SSL_MODE` | Modo TLS da conexão com o banco. | `verify` em produção, `disable` fora dela |
+| `DATABASE_CA_CERT` | Certificado de CA usado quando o modo é `verify`. | Opcional |
+| `JWT_SECRET` | Assinatura das sessões. | Sem padrão |
+| `FRONTEND_URL` | Origem permitida da interface. | `http://localhost:5500` |
+| `NODE_ENV` | Em `production`, cookies seguros e TLS verificado. | Não definido |
+| `PORT` | Porta do servidor. | `10000` |
+| `RATE_LIMIT_MAX` | Máximo de tentativas por janela de autenticação. | `10` |
+| `RATE_LIMIT_WINDOW_MS` | Duração da janela, em milissegundos. | `60000` |
+| `TRUST_PROXY_HOPS` | Quantidade de proxies confiáveis à frente do servidor. | `0` |
+| `CRON_SECRET` | Protege a rota de manutenção chamada pelo cron. | Sem padrão |
+| `BOOTSTRAP_ENABLED` | Com o valor `true`, cria as contas de demonstração na inicialização. | Desligado |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `USER_EMAIL`, `USER_PASSWORD` | Dados das contas criadas quando `BOOTSTRAP_ENABLED` é `true`. | Sem padrão |

@@ -5,6 +5,7 @@ import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import { csrfOriginReferer } from './csrf-origin.js';
 import bcrypt from 'bcryptjs';
+import { generateTemporaryPassword } from './temp-password.js';
 import jwt from 'jsonwebtoken';
 import pg from 'pg';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -113,7 +114,7 @@ app.post('/api/auth/register', authRateLimit, asyncHandler(async (req, res) => {
     const user = rows[0];
     res.cookie('taskflow_session', signUser(user), cookieOptions).status(201).json({ user });
   } catch (err) {
-    if (err.code === '23505') return res.status(409).json({ error: 'Este e-mail já está cadastrado' });
+    if (err.code === '23505') return res.status(400).json({ error: 'Não foi possível criar a conta com esses dados.' });
     console.error(err);
     res.status(500).json({ error: 'Não foi possível criar a conta' });
   }
@@ -255,6 +256,27 @@ app.patch('/api/admin/users/:id', requireAuth, requireAdmin, asyncHandler(async 
   }
   const { rows } = await pool.query('UPDATE users SET active=$1 WHERE id=$2 RETURNING id,name,email,role,active,created_at', [active, req.params.id]);
   res.json({ user: rows[0] });
+}));
+
+// Recuperação segura sem e-mail: o admin gera uma senha temporária exclusiva.
+// A conta passa a exigir troca no próximo acesso e as sessões antigas caem.
+app.post('/api/admin/users/:id/reset-password', requireAuth, requireAdmin, asyncHandler(async (req, res) => {
+  const temp = generateTemporaryPassword();
+  const { rows } = await pool.query(
+    `UPDATE users SET password_hash=$1, must_change_password=true, auth_version=auth_version+1
+     WHERE id=$2 RETURNING id,name,email,role,active,must_change_password`,
+    [await bcrypt.hash(temp, 12), req.params.id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Usuário não encontrado' });
+  res.set('Cache-Control', 'no-store').json({ user: rows[0], temporary_password: temp });
+}));
+app.post('/api/admin/users/:id/revoke-sessions', requireAuth, requireAdmin, asyncHandler(async (req, res) => {
+  const { rows } = await pool.query('UPDATE users SET auth_version=auth_version+1 WHERE id=$1 RETURNING id', [req.params.id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Usuário não encontrado' });
+  res.status(204).end();
+}));
+app.post('/api/auth/logout-all', requireAuth, asyncHandler(async (req, res) => {
+  await pool.query('UPDATE users SET auth_version=auth_version+1 WHERE id=$1', [req.user.sub]);
+  res.clearCookie('taskflow_session', { ...cookieOptions, maxAge: undefined }).status(204).end();
 }));
 
 // Interface web servida pela mesma origem da API (cookies first-party, HttpOnly

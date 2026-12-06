@@ -371,7 +371,7 @@ function renderUsers(users) {
   users.forEach(item => {
     const tr = document.createElement('tr');
     const isSelf = user && String(item.id) === String(user.id);
-    const action = isSelf ? '—' : `<button class="secondary user-toggle" data-id="${item.id}" data-active="${item.active}">${item.active ? 'Desativar' : 'Ativar'}</button>`;
+    const action = isSelf ? '—' : `<button class="secondary user-toggle" data-id="${item.id}" data-active="${item.active}">${item.active ? 'Desativar' : 'Ativar'}</button> <button class="secondary user-reset" data-id="${item.id}">Redefinir senha</button>`;
     tr.innerHTML = `<td>${escapeHtml(item.name)}</td><td>${escapeHtml(item.email)}</td><td>${item.role === 'ADMIN' ? 'Administrador' : 'Usuário'}</td><td>${item.active ? 'Ativo' : 'Inativo'}</td><td>${action}</td>`;
     $('usersTable').appendChild(tr);
   });
@@ -383,6 +383,27 @@ function renderUsers(users) {
       showTaskError(error.message);
     }
   }));
+  document.querySelectorAll('.user-reset').forEach(button => button.addEventListener('click', async () => {
+    if (!confirm('Gerar uma nova senha temporária para esta conta? As sessões atuais dela serão encerradas.')) return;
+    try {
+      const result = await api(`/api/admin/users/${button.dataset.id}/reset-password`, { method: 'POST' });
+      showTempPassword(result.user.email, result.temporary_password);
+    } catch (error) {
+      showTaskError(error.message);
+    }
+  }));
+}
+
+function showTempPassword(email, password) {
+  let box = document.getElementById('tempPasswordNotice');
+  if (!box) {
+    box = document.createElement('p');
+    box.id = 'tempPasswordNotice';
+    box.setAttribute('role', 'status');
+    $('usersTable').closest('table').before(box);
+  }
+  box.textContent = `Senha temporária de ${email}: ${password}. Aparece só agora e some em 60 segundos. A pessoa precisa trocá-la no primeiro acesso.`;
+  setTimeout(() => { box.textContent = ''; }, 60000);
 }
 
 function escapeHtml(value) {

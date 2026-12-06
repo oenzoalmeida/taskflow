@@ -139,3 +139,133 @@ jobs:
         working-directory: backend
         run: |
           if [ -f server.pid ]; then kill "$(cat server.pid)" 2>/dev/null || true; fi
+
+  backend-minimo-privilegio:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: taskflow_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ADMIN_URL: postgres://postgres:postgres@localhost:5432/taskflow_test
+      MIGRATE_URL: postgres://taskflow_migrator:ci-migrator@localhost:5432/taskflow_test
+      DATABASE_URL: postgres://taskflow_app:ci-app@localhost:5432/taskflow_test
+      JWT_SECRET: ci-only-secret
+      PORT: '3000'
+      NODE_ENV: test
+      RATE_LIMIT_MAX: '10'
+      RATE_LIMIT_WINDOW_MS: '60000'
+      FRONTEND_URL: 'https://oenzoa-taskflow.web.app,http://localhost:5500'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install dependencies
+        working-directory: backend
+        run: npm ci
+      - name: Papeis app/migrator (minimo privilegio)
+        run: bash ci/roles.sh taskflow_test taskflow_app taskflow_migrator postgres
+      - name: Security regression tests
+        run: node --test security.test.js maintenance.test.js
+        working-directory: backend
+      - name: Provision authentication limiter
+        working-directory: backend
+        run: psql "$MIGRATE_URL" -v ON_ERROR_STOP=1 -f migrations/001_auth_rate_limit.sql
+      - name: PostgreSQL limiter integration tests
+        working-directory: backend
+        run: node --test security.integration.test.js
+      - name: Check backend syntax
+        working-directory: backend
+        run: node --check server.js
+      - name: Create schema
+        run: |
+          psql "$MIGRATE_URL" -v ON_ERROR_STOP=1 -c "CREATE TABLE IF NOT EXISTS users (id serial PRIMARY KEY, name text NOT NULL, email text NOT NULL UNIQUE, password_hash text NOT NULL, role text NOT NULL DEFAULT 'USER', active boolean NOT NULL DEFAULT true, created_at timestamptz NOT NULL DEFAULT now());"
+          psql "$MIGRATE_URL" -v ON_ERROR_STOP=1 -c "CREATE TABLE IF NOT EXISTS tasks (id serial PRIMARY KEY, user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE, title text NOT NULL, completed boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());"
+      - name: Apply forced password change migration
+        working-directory: backend
+        run: psql "$MIGRATE_URL" -v ON_ERROR_STOP=1 -f migrations/002_forced_password_change.sql
+      - name: Forced change integration tests
+        working-directory: backend
+        env:
+          DATABASE_URL: ${{ env.MIGRATE_URL }}  # fixture/DDL de teste usa o papel migrator
+        run: node --test forced-change.integration.test.js
+      - name: Task CRUD, edit and per-user isolation tests
+        working-directory: backend
+        env:
+          DATABASE_URL: ${{ env.MIGRATE_URL }}  # fixture/DDL de teste usa o papel migrator
+        run: node --test tasks.crud.test.js
+      - name: Start server
+        working-directory: backend
+        run: |
+          node server.js > server.log 2>&1 &
+          echo $! > server.pid
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:3000/health > /dev/null; then
+              echo "server is up"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "server failed to start"; cat server.log
+          exit 1
+      - name: Smoke tests (health + 429 rate limit)
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/health)
+          echo "health -> $code"
+          test "$code" = "200"
+          for i in $(seq 1 10); do
+            c=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:3000/api/auth/login \
+              -H 'Content-Type: application/json' -d '{"email":"nobody@example.com","password":"wrong-password"}')
+            echo "login $i -> $c"
+            test "$c" = "401"
+          done
+          c=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:3000/api/auth/login \
+            -H 'Content-Type: application/json' -d '{"email":"nobody@example.com","password":"wrong-password"}')
+          echo "login 11 (deve ser 429) -> $c"
+          test "$c" = "429"
+          headers=$(curl -s -D - -o /dev/null -X POST http://localhost:3000/api/auth/login \
+            -H 'Content-Type: application/json' -d '{"email":"nobody@example.com","password":"wrong-password"}')
+          echo "$headers" | grep -i '^retry-after:'
+      - name: Smoke CORS multi-origin (reflete origem da lista, sem wildcard)
+        run: |
+          for origin in https://oenzoa-taskflow.web.app; do
+            acao=$(curl -s -D - -o /dev/null http://localhost:3000/health -H "Origin: $origin" | grep -i '^access-control-allow-origin:' | tr -d '\r' | awk '{print $2}')
+            echo "Origin $origin -> Access-Control-Allow-Origin: $acao"
+            test "$acao" = "$origin"
+          done
+          acao=$(curl -s -D - -o /dev/null http://localhost:3000/health -H 'Origin: https://origem-nao-autorizada.example.com' | grep -i '^access-control-allow-origin:' | tr -d '\r' | awk '{print $2}')
+          echo "Origem fora da lista -> Access-Control-Allow-Origin: '$acao'"
+          test -z "$acao"
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X OPTIONS http://localhost:3000/api/tasks \
+            -H 'Origin: https://oenzoa-taskflow.web.app' \
+            -H 'Access-Control-Request-Method: GET')
+          acao=$(curl -s -D - -o /dev/null -X OPTIONS http://localhost:3000/api/tasks \
+            -H 'Origin: https://oenzoa-taskflow.web.app' \
+            -H 'Access-Control-Request-Method: GET' | grep -i '^access-control-allow-origin:' | tr -d '\r' | awk '{print $2}')
+          echo "Preflight OPTIONS (pages.dev) -> $code, Access-Control-Allow-Origin: $acao"
+          test "$code" = "204"
+          test "$acao" = "https://oenzoa-taskflow.web.app"
+      - name: Stop server
+        if: always()
+        working-directory: backend
+        run: |
+          if [ -f server.pid ]; then kill "$(cat server.pid)" 2>/dev/null || true; fi
+      - name: Papel app nao executa DDL
+        run: |
+          if psql "$DATABASE_URL" -c "CREATE TABLE ci_ddl_negado (id int)" 2>/dev/null; then
+            echo "DDL deveria ser negado ao papel app"; exit 1
+          fi
+          echo "DDL negado ao papel app: OK"

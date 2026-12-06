@@ -35,3 +35,11 @@ Cada execução remove no máximo 5.000 contadores cuja janela expirou há mais 
 Se a criação diária de chaves superar o limite do lote, acompanhe o crescimento da tabela e ajuste a capacidade ou frequência. Esse limite controla o trabalho por requisição e não garante esvaziar qualquer volume acumulado em uma única execução.
 
 Referências: https://vercel.com/docs/cron-jobs/manage-cron-jobs e https://vercel.com/docs/cron-jobs/usage-and-pricing.
+
+## Credencial de banco do runtime (06/12/2026)
+
+- O backend de produção passou a usar uma credencial de runtime própria, com privilégios mínimos: SELECT, INSERT, UPDATE e DELETE nas tabelas da aplicação, mais uso das sequences, sem direitos de DDL.
+- A credencial dona do schema fica reservada para migrações e backups.
+- A senha do runtime existe apenas no cofre de senhas e na variável de Produção da Vercel (marcada como sensível), nunca em repositório, log ou captura de tela.
+- A troca foi validada em deployment staged com consulta ao banco e só depois promovida.
+- Rollback: restaurar a variável anterior e promover o deployment anterior.

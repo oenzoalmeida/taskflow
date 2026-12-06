@@ -92,6 +92,7 @@ Como a interface e a API ficam na mesma origem, o cookie de sessão é `HttpOnly
 Sem verificação de e-mail e sem recuperação de senha.
 
 Rate limit de autenticação é persistido no PostgreSQL (tabela `auth_rate_limit`), então o limite vale por banco e não por instância. No ambiente serverless ele não é multiplicado pelo número de instâncias quentes.
+Se o limitador ficar indisponível (por exemplo, banco inacessível), as rotas de autenticação falham fechadas: respondem 503 com `Retry-After` em vez de liberar login ou cadastro sem o limite compartilhado.
 
 O título de uma tarefa pode ser editado depois da criação (botão "Editar" na lista, ou `PATCH /api/tasks/:id` com `title`); título vazio ou com mais de 240 caracteres é rejeitado e a data de criação é preservada.
 

@@ -98,7 +98,7 @@
       <div class="topbar-actions">
         <button id="adminButton" class="secondary hidden" type="button">Admin</button>
         <button id="logoutButton" class="secondary" type="button">Sair</button>
-        <button id="deleteAccountButton" class="danger-link" type="button">Excluir conta</button>
+        <button id="accountButton" class="secondary" type="button">Conta</button>
       </div>
     </div>
 
@@ -139,6 +139,27 @@
       <div class="admin-heading"><div><span class="tag">ADMINISTRAÇÃO</span><h2>Painel administrativo</h2></div><button id="backToTasks" class="secondary" type="button">Minhas tarefas</button></div>
       <div id="adminStats" class="stats-grid"></div>
       <div class="admin-table-wrap"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Status</th><th>Ação</th></tr></thead><tbody id="usersTable"></tbody></table></div>
+    </div>
+    <div id="accountArea" class="hidden">
+      <div class="admin-heading"><div><span class="tag">CONTA</span><h2>Conta e privacidade</h2></div><button id="backFromAccount" class="secondary" type="button">Minhas tarefas</button></div>
+      <div class="account-card">
+        <h3>Excluir conta</h3>
+        <p class="field-hint">Exclui sua conta e todas as suas tarefas. Esta ação é definitiva e os dados não podem ser recuperados.</p>
+        <button id="deleteAccountButton" class="danger-link" type="button">Excluir conta</button>
+      </div>
+    </div>
+    <div id="deleteDialog" class="confirm-gate hidden">
+      <div class="confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="deleteDialogTitle" aria-describedby="deleteDialogText">
+        <h3 id="deleteDialogTitle">Excluir conta</h3>
+        <p id="deleteDialogText">Isso exclui sua conta e todas as suas tarefas. Esta ação é definitiva.</p>
+        <label for="deleteConfirmInput">Digite <strong>EXCLUIR</strong> para confirmar</label>
+        <input id="deleteConfirmInput" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <p id="deleteDialogMessage" class="message" role="alert"></p>
+        <div class="confirm-actions">
+          <button id="deleteCancel" class="secondary" type="button">Cancelar</button>
+          <button id="deleteConfirm" class="danger-link" type="button" disabled>Excluir conta</button>
+        </div>
+      </div>
     </div>
   </section>
 </main>

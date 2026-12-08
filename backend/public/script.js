@@ -32,6 +32,14 @@ const completedTasksElement = $('completedTasks');
 const progressNumber = $('progressNumber');
 const filterButtons = document.querySelectorAll('.filter[data-filter]');
 const deleteAccountButton = $('deleteAccountButton');
+const accountButton = $('accountButton');
+const accountArea = $('accountArea');
+const backFromAccount = $('backFromAccount');
+const deleteDialog = $('deleteDialog');
+const deleteConfirmInput = $('deleteConfirmInput');
+const deleteConfirm = $('deleteConfirm');
+const deleteCancel = $('deleteCancel');
+const deleteDialogMessage = $('deleteDialogMessage');
 const passwordView = $('passwordView');
 const passwordForm = $('passwordForm');
 const currentPasswordInput = $('currentPasswordInput');
@@ -116,6 +124,7 @@ async function enterApp() {
   adminButton.classList.toggle('hidden', user.role !== 'ADMIN');
   userArea.classList.remove('hidden');
   adminArea.classList.add('hidden');
+  accountArea.classList.add('hidden');
   await loadTasks();
 }
 
@@ -326,14 +335,53 @@ filterButtons.forEach(button => button.addEventListener('click', () => {
   renderTasks();
 }));
 
-deleteAccountButton.addEventListener('click', async () => {
-  if (!confirm('Excluir sua conta e todas as suas tarefas? Esta ação é definitiva.')) return;
-  if (!confirm('Confirma novamente? Os dados não poderão ser recuperados.')) return;
+accountButton.addEventListener('click', () => {
+  userArea.classList.add('hidden');
+  adminArea.classList.add('hidden');
+  accountArea.classList.remove('hidden');
+});
+
+backFromAccount.addEventListener('click', () => {
+  accountArea.classList.add('hidden');
+  userArea.classList.remove('hidden');
+});
+
+function closeDeleteDialog() {
+  deleteDialog.classList.add('hidden');
+  deleteConfirmInput.value = '';
+  deleteConfirm.disabled = true;
+  deleteDialogMessage.textContent = '';
+  deleteAccountButton.focus();
+}
+
+deleteAccountButton.addEventListener('click', () => {
+  deleteDialog.classList.remove('hidden');
+  deleteConfirmInput.focus();
+});
+
+deleteConfirmInput.addEventListener('input', () => {
+  deleteConfirm.disabled = deleteConfirmInput.value.trim() !== 'EXCLUIR';
+});
+
+deleteCancel.addEventListener('click', closeDeleteDialog);
+
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !deleteDialog.classList.contains('hidden')) closeDeleteDialog();
+});
+
+deleteConfirm.addEventListener('click', async () => {
+  if (deleteConfirmInput.value.trim() !== 'EXCLUIR') return;
+  deleteConfirm.disabled = true;
   try {
     await api('/api/account', { method: 'DELETE' });
   } catch {
-    authMessage.textContent = 'Não foi possível excluir a conta agora. Tente novamente.';
+    deleteDialogMessage.textContent = 'Não foi possível excluir a conta agora. Tente novamente.';
+    deleteConfirm.disabled = false;
+    return;
   }
+  deleteDialog.classList.add('hidden');
+  deleteConfirmInput.value = '';
+  accountArea.classList.add('hidden');
   user = null;
   tasks = [];
   authView.classList.remove('hidden');
@@ -345,6 +393,7 @@ deleteAccountButton.addEventListener('click', async () => {
 
 adminButton.addEventListener('click', async () => {
   userArea.classList.add('hidden');
+  accountArea.classList.add('hidden');
   adminArea.classList.remove('hidden');
   try {
     const [overview, users] = await Promise.all([api('/api/admin/overview'), api('/api/admin/users')]);

@@ -12,6 +12,7 @@ const authSubmit = $('authSubmit');
 const authMessage = $('authMessage');
 const loginTab = $('loginTab');
 const registerTab = $('registerTab');
+const resendButton = $('resendButton');
 const logoutButton = $('logoutButton');
 const adminButton = $('adminButton');
 const userArea = $('userArea');
@@ -85,6 +86,7 @@ function clearTaskError() {
 
 function setMode(next) {
   mode = next;
+  resendButton.classList.add('hidden');
   const register = mode === 'register';
   loginTab.classList.toggle('active', !register);
   registerTab.classList.toggle('active', register);
@@ -106,10 +108,17 @@ authForm.addEventListener('submit', async (event) => {
     const body = { email: emailInput.value.trim(), password: passwordInput.value };
     if (mode === 'register') body.name = nameInput.value.trim();
     const data = await api(`/api/auth/${mode === 'register' ? 'register' : 'login'}`, { method: 'POST', body: JSON.stringify(body) });
+    if (data.verification) {
+      // Verificação de e-mail ativa: não há sessão até confirmar. Resposta igual para e-mail novo ou já cadastrado.
+      setMode('login');
+      authMessage.textContent = data.message;
+      return;
+    }
     user = data.user;
     await enterApp();
   } catch (error) {
     authMessage.textContent = error.message;
+    resendButton.classList.toggle('hidden', error.code !== 'EMAIL_NOT_VERIFIED');
   } finally {
     authSubmit.disabled = false;
   }
@@ -128,7 +137,37 @@ async function enterApp() {
   await loadTasks();
 }
 
+resendButton.addEventListener('click', async () => {
+  resendButton.disabled = true;
+  try {
+    const data = await api('/api/auth/resend-verification', { method: 'POST', body: JSON.stringify({ email: emailInput.value.trim() }) });
+    authMessage.textContent = data.message;
+  } catch (error) {
+    authMessage.textContent = error.message;
+  } finally {
+    resendButton.disabled = false;
+  }
+});
+
+// Link do e-mail: /?verificar=TOKEN. O token sai da barra de endereço antes de qualquer outra coisa e só é consumido por POST,
+// então pré-visualizadores de e-mail que abrem o link (GET) não gastam o uso único.
+async function confirmEmailFromLink() {
+  const params = new URLSearchParams(location.search);
+  const token = params.get('verificar');
+  if (!token) return false;
+  history.replaceState(null, '', location.pathname);
+  authView.classList.remove('hidden');
+  try {
+    const data = await api('/api/auth/verify-email', { method: 'POST', body: JSON.stringify({ token }) });
+    authMessage.textContent = data.message;
+  } catch (error) {
+    authMessage.textContent = error.message;
+  }
+  return true;
+}
+
 async function restoreSession() {
+  if (await confirmEmailFromLink()) return;
   try {
     const data = await api('/api/auth/me');
     user = data.user;

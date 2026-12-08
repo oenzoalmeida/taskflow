@@ -77,6 +77,12 @@ jobs:
       - name: Apply forced password change migration
         working-directory: backend
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/002_forced_password_change.sql
+      - name: Apply email verification migration
+        working-directory: backend
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/003_email_verification.sql
+      - name: Email verification integration tests (provider simulated)
+        working-directory: backend
+        run: node --test email-verification.integration.test.js
       - name: Forced change integration tests
         working-directory: backend
         run: node --test forced-change.integration.test.js

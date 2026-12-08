@@ -2,7 +2,26 @@
   "hosting": {
     "public": "redirect",
     "redirects": [
-      { "source": "/:path*", "destination": "https://taskflow-backend-rosy.vercel.app/:path*", "type": 301 }
+      {
+        "source": "/:path*",
+        "destination": "https://taskflow-backend-rosy.vercel.app/:path*",
+        "type": 301
+      }
+    ],
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          {
+            "key": "Content-Security-Policy",
+            "value": "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+          },
+          {
+            "key": "X-Content-Type-Options",
+            "value": "nosniff"
+          }
+        ]
+      }
     ]
   }
 }

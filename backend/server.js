@@ -10,6 +10,7 @@ import jwt from 'jsonwebtoken';
 import pg from 'pg';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { verificationEnabled, verificationLink, issueToken, consumeToken, recentlyIssued, sendVerificationMail, sendExistingAccountNotice } from './email-verification.js';
 
 const { Pool } = pg;
 const app = express();
@@ -97,6 +98,9 @@ app.get('/api/internal/maintenance/rate-limits', createRateLimitCleanup(pool));
 
 app.get('/health', (_req, res) => res.json({ status: 'ok', service: 'taskflow' }));
 
+const APP_NAME = 'TaskFlow';
+const NEUTRAL_REGISTER = 'Se o e-mail puder ser usado, enviamos um link de confirmação. Abra a mensagem (confira também o spam) para ativar a conta.';
+
 app.post('/api/auth/register', authRateLimit, asyncHandler(async (req, res) => {
   const name = String(req.body?.name || '').trim();
   const email = String(req.body?.email || '').trim().toLowerCase();
@@ -104,20 +108,61 @@ app.post('/api/auth/register', authRateLimit, asyncHandler(async (req, res) => {
   if (name.length < 2 || !email.includes('@') || password.length < 12) {
     return res.status(400).json({ error: 'Preencha nome, e-mail válido e senha com pelo menos 12 caracteres' });
   }
+  const verify = verificationEnabled();
   try {
+    // Mesmo custo de hash em todos os ramos: o tempo não revela se o e-mail já existe.
     const passwordHash = await bcrypt.hash(password, 12);
-    const { rows } = await pool.query(
-      `INSERT INTO users (name,email,password_hash,role,active) VALUES ($1,$2,$3,'USER',true)
-       RETURNING id,name,email,role,active`,
-      [name, email, passwordHash]
-    );
-    const user = rows[0];
-    res.cookie('taskflow_session', signUser(user), cookieOptions).status(201).json({ user });
+    if (!verify) {
+      const { rows } = await pool.query(
+        `INSERT INTO users (name,email,password_hash,role,active) VALUES ($1,$2,$3,'USER',true)
+         RETURNING id,name,email,role,active`,
+        [name, email, passwordHash]
+      );
+      const user = rows[0];
+      return res.cookie('taskflow_session', signUser(user), cookieOptions).status(201).json({ user });
+    }
+    // Verificação ativa: a conta nasce não verificada, sem sessão. Resposta idêntica para e-mail novo e já cadastrado.
+    const { rows: found } = await pool.query('SELECT id, email_verified FROM users WHERE lower(email)=lower($1) LIMIT 1', [email]);
+    const existing = found[0];
+    if (!existing) {
+      const { rows } = await pool.query(
+        `INSERT INTO users (name,email,password_hash,role,active,email_verified) VALUES ($1,$2,$3,'USER',true,false) RETURNING id`,
+        [name, email, passwordHash]
+      );
+      await sendVerificationMail(email, verificationLink(await issueToken(pool, rows[0].id)), APP_NAME);
+    } else if (!existing.email_verified) {
+      // Quem cadastra por último e confirma pelo e-mail fica com a conta: um cadastro anterior de terceiro não prende o endereço.
+      await pool.query('UPDATE users SET name=$1, password_hash=$2 WHERE id=$3 AND email_verified=false', [name, passwordHash, existing.id]);
+      await sendVerificationMail(email, verificationLink(await issueToken(pool, existing.id)), APP_NAME);
+    } else {
+      await sendExistingAccountNotice(email, APP_NAME);
+    }
+    return res.status(202).json({ verification: true, message: NEUTRAL_REGISTER });
   } catch (err) {
-    if (err.code === '23505') return res.status(400).json({ error: 'Não foi possível criar a conta com esses dados.' });
+    if (err.code === '23505') return res.status(verify ? 202 : 400).json(verify ? { verification: true, message: NEUTRAL_REGISTER } : { error: 'Não foi possível criar a conta com esses dados.' });
     console.error(err);
     res.status(500).json({ error: 'Não foi possível criar a conta' });
   }
+}));
+
+app.post('/api/auth/verify-email', authRateLimit, asyncHandler(async (req, res) => {
+  const token = String(req.body?.token || '');
+  if (!token || token.length > 200 || !(await consumeToken(pool, token))) {
+    return res.status(400).json({ error: 'Link inválido ou expirado. Peça um novo link de confirmação.' });
+  }
+  res.json({ ok: true, message: 'E-mail confirmado. Agora você já pode entrar.' });
+}));
+
+app.post('/api/auth/resend-verification', authRateLimit, asyncHandler(async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (verificationEnabled() && email.includes('@')) {
+    const { rows } = await pool.query('SELECT id, email_verified, active FROM users WHERE lower(email)=lower($1) LIMIT 1', [email]);
+    const u = rows[0];
+    if (u && u.active && !u.email_verified && !(await recentlyIssued(pool, u.id))) {
+      await sendVerificationMail(email, verificationLink(await issueToken(pool, u.id)), APP_NAME);
+    }
+  }
+  res.status(202).json({ message: 'Se houver uma conta aguardando confirmação, enviamos um novo link.' });
 }));
 
 app.post('/api/auth/login', authRateLimit, asyncHandler(async (req, res) => {
@@ -128,6 +173,10 @@ app.post('/api/auth/login', authRateLimit, asyncHandler(async (req, res) => {
     const user = rows[0];
     if (!user || !user.active || !(await bcrypt.compare(password, user.password_hash))) {
       return res.status(401).json({ error: 'E-mail ou senha inválidos' });
+    }
+    // Só depois de a senha conferir (não revela cadastro a quem não a conhece).
+    if (user.email_verified === false) {
+      return res.status(403).json({ error: 'Confirme seu e-mail para entrar. Use o link que enviamos ou peça um novo.', code: 'EMAIL_NOT_VERIFIED' });
     }
     const safeUser = { id: user.id, name: user.name, email: user.email, role: user.role, active: user.active, must_change_password: Boolean(user.must_change_password), auth_version: user.auth_version ?? 1 };
     res.cookie('taskflow_session', signUser(safeUser), cookieOptions).json({ user: safeUser });

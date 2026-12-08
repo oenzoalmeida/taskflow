@@ -261,6 +261,14 @@ app.patch('/api/admin/users/:id', requireAuth, requireAdmin, asyncHandler(async 
 // Recuperação segura sem e-mail: o admin gera uma senha temporária exclusiva.
 // A conta passa a exigir troca no próximo acesso e as sessões antigas caem.
 app.post('/api/admin/users/:id/reset-password', requireAuth, requireAdmin, asyncHandler(async (req, res) => {
+  // Auditoria v4 (item 09): um ADMIN não redefine a senha de outro ADMIN
+  // (escalação horizontal entre administradores). Self-reset e usuários
+  // comuns seguem permitidos.
+  const { rows: targetRows } = await pool.query('SELECT role FROM users WHERE id=$1', [req.params.id]);
+  if (!targetRows[0]) return res.status(404).json({ error: 'Usuário não encontrado' });
+  if (targetRows[0].role === 'ADMIN' && String(req.params.id) !== String(req.user.sub)) {
+    return res.status(403).json({ error: 'Não é permitido redefinir a senha de outro administrador' });
+  }
   // Senha digitada pelo admin (opcional): nunca é devolvida na resposta.
   const supplied = req.body?.temporary_password;
   if (supplied !== undefined && !isStrongTemporaryPassword(supplied)) {
@@ -292,6 +300,10 @@ app.use((_req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  // Auditoria v4 (item 12/P4): CSP compatível com o app — scripts externos do
+  // próprio domínio; estilos permitem atributos inline dos skeletons e o CSS
+  // do Google Fonts; fontes do gstatic.
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
   next();
 });
 app.use(express.static(publicDir, {

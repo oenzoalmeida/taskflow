@@ -85,6 +85,26 @@ test('login só depois de confirmar; link de uso único; reuso falha', async () 
   assert.equal(reuso.status, 400);
 });
 
+test('confirmação armazena e aceita um ID de usuário acima do limite de integer', async () => {
+  const email = novoEmail();
+  const userId = '2147483648';
+  const hash = await bcrypt.hash(PW, 12);
+  await pool.query(
+    "INSERT INTO users (id,name,email,password_hash,role,active,email_verified) VALUES ($1,'Pessoa Bigint',$2,$3,'USER',true,false)",
+    [userId, email, hash]
+  );
+  const before = received.length;
+  assert.equal((await post('/api/auth/resend-verification', { email })).status, 202);
+  assert.equal(received.length, before + 1);
+  const { rows } = await pool.query(
+    'SELECT user_id::text AS user_id, pg_typeof(user_id)::text AS user_id_type FROM email_verifications WHERE user_id=$1',
+    [userId]
+  );
+  assert.deepEqual(rows, [{ user_id: userId, user_id_type: 'bigint' }]);
+  assert.equal((await post('/api/auth/verify-email', { token: tokenDoEmail() })).status, 200);
+  assert.equal((await post('/api/auth/login', { email, password: PW })).status, 200);
+});
+
 test('link expirado e link inventado são recusados', async () => {
   const email = novoEmail();
   await post('/api/auth/register', { name: 'Pessoa Tres', email, password: PW });

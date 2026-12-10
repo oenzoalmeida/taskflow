@@ -6,7 +6,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified boolean NOT NULL DEFAU
 -- Só o hash SHA-256 do token é guardado; uso único (used_at) e expiração (expires_at).
 CREATE TABLE IF NOT EXISTS email_verifications (
   id bigserial PRIMARY KEY,
-  user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   token_hash text NOT NULL UNIQUE,
   created_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL,

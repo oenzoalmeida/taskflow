@@ -51,32 +51,104 @@ export function sendExistingAccountNotice(to, appName, env = process.env) {
   }, env);
 }
 
-/** Emite um token novo (invalida os anteriores ainda não usados) e devolve o token em claro, só para o e-mail. */
-export async function issueToken(pool, userId) {
+async function inTransaction(pool, work) {
+  const client = await pool.connect();
+  let discard;
+  try {
+    await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+    const result = await work(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackError) {
+      discard = rollbackError;
+    }
+    throw error;
+  } finally {
+    client.release(discard);
+  }
+}
+
+async function lockUserByEmail(client, email) {
+  const { rows } = await client.query(
+    'SELECT id, email_verified, active FROM users WHERE lower(email)=lower($1) LIMIT 1 FOR UPDATE',
+    [email]
+  );
+  return rows[0];
+}
+
+// Chamado apenas enquanto a transação detém o lock do usuário (ou acabou de inserir o usuário).
+// O token em claro só sai para o envio, depois do commit.
+async function issueToken(client, userId) {
   const token = newToken();
-  await pool.query('UPDATE email_verifications SET used_at=now() WHERE user_id=$1 AND used_at IS NULL', [userId]);
-  await pool.query(
-    `INSERT INTO email_verifications (user_id, token_hash, expires_at) VALUES ($1,$2, now() + make_interval(mins => $3))`,
+  await client.query('UPDATE email_verifications SET used_at=statement_timestamp() WHERE user_id=$1 AND used_at IS NULL', [userId]);
+  await client.query(
+    `INSERT INTO email_verifications (user_id, token_hash, created_at, expires_at)
+     VALUES ($1,$2,statement_timestamp(),statement_timestamp() + make_interval(mins => $3))`,
     [userId, hashToken(token), TOKEN_TTL_MINUTES]
   );
   return token;
 }
 
-/** Consumo atômico: só um uso válido. Devolve o user_id ou null. */
-export async function consumeToken(pool, token) {
-  const { rows } = await pool.query(
-    `UPDATE email_verifications SET used_at=now() WHERE token_hash=$1 AND used_at IS NULL AND expires_at > now() RETURNING user_id`,
-    [hashToken(token)]
-  );
-  if (!rows[0]) return null;
-  await pool.query('UPDATE users SET email_verified=true WHERE id=$1', [rows[0].user_id]);
-  return rows[0].user_id;
+export function registerForVerification(pool, { name, email, passwordHash }) {
+  return inTransaction(pool, async client => {
+    let user = await lockUserByEmail(client, email);
+    if (!user) {
+      const { rows } = await client.query(
+        `INSERT INTO users (name,email,password_hash,role,active,email_verified) VALUES ($1,$2,$3,'USER',true,false)
+         ON CONFLICT (email) DO NOTHING RETURNING id`,
+        [name, email, passwordHash]
+      );
+      if (rows[0]) return { token: await issueToken(client, rows[0].id) };
+
+      // Outro cadastro criou o usuário. Uma nova leitura enxerga o estado confirmado após a espera.
+      user = await lockUserByEmail(client, email);
+    }
+    if (!user) return {};
+    if (user.email_verified) return { existing: true };
+    if (!user.active) return {};
+
+    // Um novo cadastro pendente substitui credenciais e link juntos.
+    await client.query('UPDATE users SET name=$1, password_hash=$2 WHERE id=$3', [name, passwordHash, user.id]);
+    return { token: await issueToken(client, user.id) };
+  });
 }
 
-export async function recentlyIssued(pool, userId) {
-  const { rows } = await pool.query(
-    `SELECT 1 FROM email_verifications WHERE user_id=$1 AND created_at > now() - make_interval(secs => $2) LIMIT 1`,
-    [userId, RESEND_COOLDOWN_SECONDS]
-  );
-  return rows.length > 0;
+export function resendVerification(pool, email) {
+  return inTransaction(pool, async client => {
+    const user = await lockUserByEmail(client, email);
+    if (!user?.active || user.email_verified) return null;
+    const { rows } = await client.query(
+      `SELECT 1 FROM email_verifications
+       WHERE user_id=$1 AND created_at > statement_timestamp() - make_interval(secs => $2) LIMIT 1`,
+      [user.id, RESEND_COOLDOWN_SECONDS]
+    );
+    return rows.length ? null : issueToken(client, user.id);
+  });
+}
+
+export function consumeToken(pool, token) {
+  return inTransaction(pool, async client => {
+    const tokenHash = hashToken(token);
+    // O subselect só identifica a conta. O lock é sempre no usuário antes do token.
+    const { rows: [user] } = await client.query(
+      `SELECT id, email_verified, active FROM users
+       WHERE id=(SELECT user_id FROM email_verifications WHERE token_hash=$1)
+       FOR UPDATE`,
+      [tokenHash]
+    );
+    if (!user?.active || user.email_verified) return null;
+
+    // Revalida sob o lock: o cadastro ou reenvio anterior pode ter invalidado o link durante a espera.
+    const { rowCount } = await client.query(
+      `UPDATE email_verifications SET used_at=statement_timestamp()
+       WHERE token_hash=$1 AND user_id=$2 AND used_at IS NULL AND expires_at > statement_timestamp()`,
+      [tokenHash, user.id]
+    );
+    if (!rowCount) return null;
+    await client.query('UPDATE users SET email_verified=true WHERE id=$1', [user.id]);
+    return user.id;
+  });
 }

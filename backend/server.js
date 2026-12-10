@@ -10,7 +10,7 @@ import jwt from 'jsonwebtoken';
 import pg from 'pg';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { verificationEnabled, verificationLink, issueToken, consumeToken, recentlyIssued, sendVerificationMail, sendExistingAccountNotice } from './email-verification.js';
+import { verificationEnabled, verificationLink, registerForVerification, consumeToken, resendVerification, sendVerificationMail, sendExistingAccountNotice } from './email-verification.js';
 
 const { Pool } = pg;
 const app = express();
@@ -110,7 +110,7 @@ app.post('/api/auth/register', authRateLimit, asyncHandler(async (req, res) => {
   }
   const verify = verificationEnabled();
   try {
-    // Mesmo custo de hash em todos os ramos: o tempo não revela se o e-mail já existe.
+    // Calcula o hash antes de consultar o e-mail, independentemente de a conta já existir.
     const passwordHash = await bcrypt.hash(password, 12);
     if (!verify) {
       const { rows } = await pool.query(
@@ -122,21 +122,9 @@ app.post('/api/auth/register', authRateLimit, asyncHandler(async (req, res) => {
       return res.cookie('taskflow_session', signUser(user), cookieOptions).status(201).json({ user });
     }
     // Verificação ativa: a conta nasce não verificada, sem sessão. Resposta idêntica para e-mail novo e já cadastrado.
-    const { rows: found } = await pool.query('SELECT id, email_verified FROM users WHERE lower(email)=lower($1) LIMIT 1', [email]);
-    const existing = found[0];
-    if (!existing) {
-      const { rows } = await pool.query(
-        `INSERT INTO users (name,email,password_hash,role,active,email_verified) VALUES ($1,$2,$3,'USER',true,false) RETURNING id`,
-        [name, email, passwordHash]
-      );
-      await sendVerificationMail(email, verificationLink(await issueToken(pool, rows[0].id)), APP_NAME);
-    } else if (!existing.email_verified) {
-      // Quem cadastra por último e confirma pelo e-mail fica com a conta: um cadastro anterior de terceiro não prende o endereço.
-      await pool.query('UPDATE users SET name=$1, password_hash=$2 WHERE id=$3 AND email_verified=false', [name, passwordHash, existing.id]);
-      await sendVerificationMail(email, verificationLink(await issueToken(pool, existing.id)), APP_NAME);
-    } else {
-      await sendExistingAccountNotice(email, APP_NAME);
-    }
+    const { token, existing } = await registerForVerification(pool, { name, email, passwordHash });
+    if (token) await sendVerificationMail(email, verificationLink(token), APP_NAME);
+    else if (existing) await sendExistingAccountNotice(email, APP_NAME);
     return res.status(202).json({ verification: true, message: NEUTRAL_REGISTER });
   } catch (err) {
     if (err.code === '23505') return res.status(verify ? 202 : 400).json(verify ? { verification: true, message: NEUTRAL_REGISTER } : { error: 'Não foi possível criar a conta com esses dados.' });
@@ -156,11 +144,8 @@ app.post('/api/auth/verify-email', authRateLimit, asyncHandler(async (req, res) 
 app.post('/api/auth/resend-verification', authRateLimit, asyncHandler(async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   if (verificationEnabled() && email.includes('@')) {
-    const { rows } = await pool.query('SELECT id, email_verified, active FROM users WHERE lower(email)=lower($1) LIMIT 1', [email]);
-    const u = rows[0];
-    if (u && u.active && !u.email_verified && !(await recentlyIssued(pool, u.id))) {
-      await sendVerificationMail(email, verificationLink(await issueToken(pool, u.id)), APP_NAME);
-    }
+    const token = await resendVerification(pool, email);
+    if (token) await sendVerificationMail(email, verificationLink(token), APP_NAME);
   }
   res.status(202).json({ message: 'Se houver uma conta aguardando confirmação, enviamos um novo link.' });
 }));

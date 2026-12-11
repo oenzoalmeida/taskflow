@@ -25,10 +25,5 @@
       "path": "/api/internal/maintenance/rate-limits",
       "schedule": "0 4 * * *"
     }
-  ],
-  "git": {
-    "deploymentEnabled": {
-      "fix/atomic-email-verification": false
-    }
-  }
+  ]
 }

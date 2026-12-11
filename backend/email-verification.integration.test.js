@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import bcrypt from 'bcryptjs';
 
@@ -46,8 +46,8 @@ async function post(path, body) {
 }
 const novoEmail = () => { const e = `verif-${randomUUID()}@example.com`; emails.push(e); return e; };
 const PW = 'senha-super-longa-123';
-const tokenDoUltimoEmail = () => {
-  const m = received.at(-1).body.textContent.match(/\?verificar=([A-Za-z0-9_-]{40,})/);
+const tokenDoEmail = (message = received.at(-1)) => {
+  const m = message.body.textContent.match(/\?verificar=([A-Za-z0-9_-]{40,})/);
   assert.ok(m, 'o e-mail traz o link com o token');
   return m[1];
 };
@@ -62,7 +62,7 @@ test('cadastro não cria sessão, envia link com origem da configuração e guar
   assert.equal(received.at(-1).key, 'chave-falsa-so-de-teste');
   assert.equal(received.at(-1).body.to[0].email, email);
   assert.match(received.at(-1).body.textContent, /^[\s\S]*https:\/\/app\.exemplo\.test\/\?verificar=/m);
-  const token = tokenDoUltimoEmail();
+  const token = tokenDoEmail();
   const { rows } = await pool.query('SELECT count(*)::int n FROM email_verifications WHERE token_hash=$1', [token]);
   assert.equal(rows[0].n, 0, 'o token em claro não está no banco');
   const { rows: ttl } = await pool.query("SELECT round(extract(epoch FROM (expires_at-created_at))/3600)::int h FROM email_verifications ORDER BY id DESC LIMIT 1");
@@ -72,7 +72,7 @@ test('cadastro não cria sessão, envia link com origem da configuração e guar
 test('login só depois de confirmar; link de uso único; reuso falha', async () => {
   const email = novoEmail();
   await post('/api/auth/register', { name: 'Pessoa Dois', email, password: PW });
-  const token = tokenDoUltimoEmail();
+  const token = tokenDoEmail();
   assert.equal((await post('/api/auth/login', { email, password: 'senha-errada-qualquer-1' })).status, 401, 'senha errada não revela estado da conta');
   const bloqueado = await post('/api/auth/login', { email, password: PW });
   assert.equal(bloqueado.status, 403);
@@ -85,10 +85,30 @@ test('login só depois de confirmar; link de uso único; reuso falha', async () 
   assert.equal(reuso.status, 400);
 });
 
+test('confirmação armazena e aceita um ID de usuário acima do limite de integer', async () => {
+  const email = novoEmail();
+  const userId = '2147483648';
+  const hash = await bcrypt.hash(PW, 12);
+  await pool.query(
+    "INSERT INTO users (id,name,email,password_hash,role,active,email_verified) VALUES ($1,'Pessoa Bigint',$2,$3,'USER',true,false)",
+    [userId, email, hash]
+  );
+  const before = received.length;
+  assert.equal((await post('/api/auth/resend-verification', { email })).status, 202);
+  assert.equal(received.length, before + 1);
+  const { rows } = await pool.query(
+    'SELECT user_id::text AS user_id, pg_typeof(user_id)::text AS user_id_type FROM email_verifications WHERE user_id=$1',
+    [userId]
+  );
+  assert.deepEqual(rows, [{ user_id: userId, user_id_type: 'bigint' }]);
+  assert.equal((await post('/api/auth/verify-email', { token: tokenDoEmail() })).status, 200);
+  assert.equal((await post('/api/auth/login', { email, password: PW })).status, 200);
+});
+
 test('link expirado e link inventado são recusados', async () => {
   const email = novoEmail();
   await post('/api/auth/register', { name: 'Pessoa Tres', email, password: PW });
-  const token = tokenDoUltimoEmail();
+  const token = tokenDoEmail();
   await pool.query("UPDATE email_verifications SET created_at=now()-interval '25 hours', expires_at=now()-interval '1 hour' WHERE user_id=(SELECT id FROM users WHERE email=$1)", [email]);
   assert.equal((await post('/api/auth/verify-email', { token })).status, 400);
   assert.equal((await post('/api/auth/verify-email', { token: 'x'.repeat(43) })).status, 400);
@@ -98,7 +118,7 @@ test('link expirado e link inventado são recusados', async () => {
 test('e-mail já cadastrado recebe a mesma resposta (sem sessão) e um aviso, nunca um link', async () => {
   const email = novoEmail();
   await post('/api/auth/register', { name: 'Pessoa Quatro', email, password: PW });
-  await post('/api/auth/verify-email', { token: tokenDoUltimoEmail() });
+  await post('/api/auth/verify-email', { token: tokenDoEmail() });
   const nova = await post('/api/auth/register', { name: 'Outra', email: novoEmail(), password: PW });
   const antes = received.length;
   const repetida = await post('/api/auth/register', { name: 'Outra', email: email.toUpperCase(), password: PW });
@@ -118,14 +138,14 @@ test('reenvio: neutro para e-mail desconhecido, invalida o link anterior e respe
   assert.equal(received.length, antes0, 'nada enviado para conta inexistente');
   const email = novoEmail();
   await post('/api/auth/register', { name: 'Pessoa Cinco', email, password: PW });
-  const primeiro = tokenDoUltimoEmail();
+  const primeiro = tokenDoEmail();
   const n = received.length;
   assert.equal((await post('/api/auth/resend-verification', { email })).status, 202);
   assert.equal(received.length, n, 'dentro do intervalo de 60 s não reenvia');
   await pool.query("UPDATE email_verifications SET created_at=now()-interval '2 minutes' WHERE user_id=(SELECT id FROM users WHERE email=$1)", [email]);
   await post('/api/auth/resend-verification', { email });
   assert.equal(received.length, n + 1);
-  const segundo = tokenDoUltimoEmail();
+  const segundo = tokenDoEmail();
   assert.notEqual(primeiro, segundo);
   assert.equal((await post('/api/auth/verify-email', { token: primeiro })).status, 400, 'o link antigo morreu');
   assert.equal((await post('/api/auth/verify-email', { token: segundo })).status, 200);
@@ -134,10 +154,10 @@ test('reenvio: neutro para e-mail desconhecido, invalida o link anterior e respe
 test('quem cadastra por último ao mesmo e-mail não confirmado fica com a conta (terceiro não prende o endereço)', async () => {
   const email = novoEmail();
   await post('/api/auth/register', { name: 'Intruso', email, password: 'senha-do-intruso-123' });
-  const tokenIntruso = tokenDoUltimoEmail();
+  const tokenIntruso = tokenDoEmail();
   await post('/api/auth/register', { name: 'Dono Real', email, password: PW });
   assert.equal((await post('/api/auth/verify-email', { token: tokenIntruso })).status, 400);
-  await post('/api/auth/verify-email', { token: tokenDoUltimoEmail() });
+  await post('/api/auth/verify-email', { token: tokenDoEmail() });
   assert.equal((await post('/api/auth/login', { email, password: 'senha-do-intruso-123' })).status, 401);
   assert.equal((await post('/api/auth/login', { email, password: PW })).status, 200);
 });
@@ -148,4 +168,83 @@ test('conta legítima que já existia continua entrando (verificada por padrão)
   await pool.query("INSERT INTO users (name,email,password_hash,role,active) VALUES ('Antiga',$1,$2,'USER',true)", [email, hash]);
   const r = await post('/api/auth/login', { email, password: PW });
   assert.equal(r.status, 200);
+});
+
+test('cadastros simultâneos deixam um único link pendente para as credenciais salvas', async () => {
+  const email = novoEmail();
+  const before = received.length;
+  const names = ['Cadastro Um', 'Cadastro Dois'];
+  const passwords = [PW, 'outro-exemplo-de-senha-123'];
+  const responses = await Promise.all(names.map((name, i) =>
+    post('/api/auth/register', { name, email, password: passwords[i] })
+  ));
+  for (const response of responses) {
+    assert.equal(response.status, 202);
+    assert.equal(response.cookie, null);
+    assert.deepEqual(response.json, responses[0].json);
+  }
+  const { rows } = await pool.query(
+    `SELECT u.name, u.password_hash, ev.token_hash FROM users u JOIN email_verifications ev ON ev.user_id=u.id
+     WHERE u.email=$1 AND NOT u.email_verified AND ev.used_at IS NULL`,
+    [email]
+  );
+  assert.equal(rows.length, 1);
+  const active = received.slice(before).find(message =>
+    createHash('sha256').update(tokenDoEmail(message)).digest('hex') === rows[0].token_hash
+  );
+  assert.ok(active, 'o único link válido foi enviado');
+  const selectedPassword = passwords[names.indexOf(rows[0].name)];
+  assert.ok(await bcrypt.compare(selectedPassword, rows[0].password_hash));
+  assert.equal((await post('/api/auth/verify-email', { token: tokenDoEmail(active) })).status, 200);
+  assert.equal((await post('/api/auth/login', { email, password: selectedPassword })).status, 200);
+});
+
+test('reenvios simultâneos respeitam um único intervalo e deixam um único link válido', async () => {
+  const email = novoEmail();
+  await post('/api/auth/register', { name: 'Reenvio', email, password: PW });
+  const before = received.length;
+  await pool.query("UPDATE email_verifications SET created_at=now()-interval '2 minutes' WHERE user_id=(SELECT id FROM users WHERE email=$1)", [email]);
+  const responses = await Promise.all(Array.from({ length: 4 }, () => post('/api/auth/resend-verification', { email })));
+  for (const response of responses) {
+    assert.equal(response.status, 202);
+    assert.deepEqual(response.json, responses[0].json);
+  }
+  assert.equal(received.length, before + 1);
+  const { rows } = await pool.query(
+    'SELECT token_hash FROM email_verifications WHERE user_id=(SELECT id FROM users WHERE email=$1) AND used_at IS NULL', [email]
+  );
+  assert.deepEqual(rows, [{ token_hash: createHash('sha256').update(tokenDoEmail()).digest('hex') }]);
+});
+
+test('confirmações simultâneas do mesmo link ativam a conta uma vez', async () => {
+  const email = novoEmail();
+  await post('/api/auth/register', { name: 'Confirmação', email, password: PW });
+  const token = tokenDoEmail();
+  const responses = await Promise.all(Array.from({ length: 3 }, () => post('/api/auth/verify-email', { token })));
+  assert.deepEqual(responses.map(response => response.status).sort(), [200, 400, 400]);
+  const { rows } = await pool.query('SELECT email_verified FROM users WHERE email=$1', [email]);
+  assert.deepEqual(rows, [{ email_verified: true }]);
+});
+
+test('confirmação e atualização do cadastro em paralelo mantêm a senha vinculada ao link aceito', async () => {
+  const email = novoEmail();
+  await post('/api/auth/register', { name: 'Versão Inicial', email, password: PW });
+  const token = tokenDoEmail();
+  const before = received.length;
+  const updatedPassword = 'novo-exemplo-de-senha-123';
+  const [confirmation, update] = await Promise.all([
+    post('/api/auth/verify-email', { token }),
+    post('/api/auth/register', { name: 'Versão Atualizada', email, password: updatedPassword })
+  ]);
+  assert.equal(update.status, 202);
+  assert.equal(update.cookie, null);
+  assert.equal(received.length, before + 1);
+  if (confirmation.status === 200) {
+    assert.equal((await post('/api/auth/login', { email, password: PW })).status, 200);
+    assert.doesNotMatch(received.at(-1).body.textContent, /verificar=/);
+  } else {
+    assert.equal(confirmation.status, 400);
+    assert.equal((await post('/api/auth/verify-email', { token: tokenDoEmail() })).status, 200);
+    assert.equal((await post('/api/auth/login', { email, password: updatedPassword })).status, 200);
+  }
 });

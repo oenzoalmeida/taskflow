@@ -1,0 +1,25 @@
+name: TaskFlow Planning
+
+on:
+  push:
+    paths:
+      - 'planning/**'
+      - '.github/workflows/taskflow-planning.yml'
+  pull_request:
+    paths:
+      - 'planning/**'
+      - '.github/workflows/taskflow-planning.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  planning:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Testes de caminho crítico
+        run: node --test planning/critical-path.test.mjs

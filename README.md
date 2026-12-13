@@ -1,4 +1,4 @@
-# TaskFlow
+# NexoPlan
 
 Gerenciador de tarefas full stack com autenticação, dados por usuário e painel administrativo.
 
@@ -14,7 +14,7 @@ O acesso administrativo é interno e não possui credencial pública.
 
 ## Capturas de tela
 
-![Tela de entrada do TaskFlow](docs/screenshots/login.png)
+![Tela de entrada do NexoPlan](docs/screenshots/login.png)
 
 ## Sobre
 

@@ -1,6 +1,10 @@
-# TaskFlow
+# NexoPlan
 
 Gerenciador de tarefas full stack com autenticação, dados por usuário e painel administrativo.
+
+## Laboratório de caminho crítico
+
+O [laboratório de planejamento](planning/README.md) calcula a duração mínima de um projeto, identifica o caminho crítico e mostra a folga de cada tarefa. Funciona pela linha de comando com Node.js 22, sem instalar dependências, e roda separado do app publicado, sem acessar contas ou banco de dados.
 
 ## Demonstração
 
@@ -14,7 +18,7 @@ O acesso administrativo é interno e não possui credencial pública.
 
 ## Capturas de tela
 
-![Tela de entrada do TaskFlow](docs/screenshots/login.png)
+![Tela de entrada do NexoPlan](docs/screenshots/login.png)
 
 ## Sobre
 

@@ -1,4 +1,4 @@
-# TaskFlow | Caminho crítico
+# NexoPlan | Caminho crítico
 
 Laboratório local de planejamento. Dadas tarefas com duração e dependências, calcula a menor duração do projeto, o início e o fim mais cedo e mais tarde de cada tarefa, a folga total e um caminho crítico representativo. Todas as tarefas de folga zero são listadas mesmo quando há caminhos empatados.
 

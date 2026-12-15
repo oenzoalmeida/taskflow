@@ -149,25 +149,34 @@ resendButton.addEventListener('click', async () => {
   }
 });
 
-// Link do e-mail: /?verificar=TOKEN. O token sai da barra de endereço antes de qualquer outra coisa e só é consumido por POST,
-// então pré-visualizadores de e-mail que abrem o link (GET) não gastam o uso único.
-async function confirmEmailFromLink() {
-  const params = new URLSearchParams(location.search);
-  const token = params.get('verificar');
+// Abrir o link apenas prepara a confirmação. Até leitores que executam JavaScript
+// deixam o cadastro pendente enquanto não houver ação no botão.
+function prepareEmailConfirmation() {
+  const token = new URLSearchParams(location.search).get('verificar');
   if (!token) return false;
   history.replaceState(null, '', location.pathname);
+  const button = $('confirmEmailButton');
   authView.classList.remove('hidden');
-  try {
-    const data = await api('/api/auth/verify-email', { method: 'POST', body: JSON.stringify({ token }) });
-    authMessage.textContent = data.message;
-  } catch (error) {
-    authMessage.textContent = error.message;
-  }
+  authMessage.textContent = 'Para ativar sua conta, confirme seu e-mail abaixo.';
+  button.classList.remove('hidden');
+  button.addEventListener('click', async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      const data = await api('/api/auth/verify-email', { method: 'POST', body: JSON.stringify({ token }) });
+      button.classList.add('hidden');
+      authMessage.textContent = data.message;
+      emailInput.focus();
+    } catch (error) {
+      authMessage.textContent = error.message;
+      button.disabled = false;
+    }
+  });
   return true;
 }
 
 async function restoreSession() {
-  if (await confirmEmailFromLink()) return;
+  if (prepareEmailConfirmation()) return;
   try {
     const data = await api('/api/auth/me');
     user = data.user;

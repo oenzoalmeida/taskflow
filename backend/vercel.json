@@ -28,7 +28,8 @@
   ],
   "git": {
     "deploymentEnabled": {
-      "review/nexoplan-clique-confirmacao": false
+      "review/nexoplan-clique-confirmacao": false,
+      "review/nexoplan-homologacao-isolada": false
     }
   }
 }

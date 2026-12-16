@@ -12,6 +12,8 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { verificationEnabled, verificationLink, registerForVerification, consumeToken, resendVerification, sendVerificationMail, sendExistingAccountNotice } from './email-verification.js';
 
+import { homologEmailDecision } from './homolog-email.js';
+
 const { Pool } = pg;
 const app = express();
 const port = process.env.PORT || 10000;
@@ -101,7 +103,20 @@ app.get('/health', (_req, res) => res.json({ status: 'ok', service: 'taskflow' }
 const APP_NAME = 'TaskFlow';
 const NEUTRAL_REGISTER = 'Se o e-mail puder ser usado, enviamos um link de confirmação. Abra a mensagem (confira também o spam) para ativar a conta.';
 
-app.post('/api/auth/register', authRateLimit, asyncHandler(async (req, res) => {
+const NEUTRAL_RESEND = 'Se houver uma conta aguardando confirmação, enviamos um novo link.';
+
+function guardHomologEmail(neutralResponse) {
+  return (req, res, next) => {
+    const decision = homologEmailDecision(req.body?.email);
+    if (decision === 'paused') {
+      return res.status(503).json({ error: 'Cadastro e reenvio estão indisponíveis na homologação.' });
+    }
+    if (decision === 'ignore') return res.status(202).json(neutralResponse);
+    next();
+  };
+}
+
+app.post('/api/auth/register', guardHomologEmail({ verification: true, message: NEUTRAL_REGISTER }), authRateLimit, asyncHandler(async (req, res) => {
   const name = String(req.body?.name || '').trim();
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
@@ -141,13 +156,13 @@ app.post('/api/auth/verify-email', authRateLimit, asyncHandler(async (req, res) 
   res.json({ ok: true, message: 'E-mail confirmado. Agora você já pode entrar.' });
 }));
 
-app.post('/api/auth/resend-verification', authRateLimit, asyncHandler(async (req, res) => {
+app.post('/api/auth/resend-verification', guardHomologEmail({ message: NEUTRAL_RESEND }), authRateLimit, asyncHandler(async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   if (verificationEnabled() && email.includes('@')) {
     const token = await resendVerification(pool, email);
     if (token) await sendVerificationMail(email, verificationLink(token), APP_NAME);
   }
-  res.status(202).json({ message: 'Se houver uma conta aguardando confirmação, enviamos um novo link.' });
+  res.status(202).json({ message: NEUTRAL_RESEND });
 }));
 
 app.post('/api/auth/login', authRateLimit, asyncHandler(async (req, res) => {

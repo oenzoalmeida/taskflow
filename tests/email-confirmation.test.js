@@ -14,9 +14,11 @@ function loadConfirmation() {
     if (!nodes.has(id)) {
       const classes = new Set(['hidden']);
       nodes.set(id, {
-        classList: { add: (name) => classes.add(name), remove: (name) => classes.delete(name), contains: (name) => classes.has(name) },
+        classList: { add: (name) => classes.add(name), remove: (name) => classes.delete(name), contains: (name) => classes.has(name), toggle: (name, state) => state ? classes.add(name) : classes.delete(name) },
         addEventListener(type, fn) { this[type] = fn; },
         querySelector: () => ({}),
+        closest: () => null,
+        reset() { this.wasReset = true; },
         focus() { this.focused = true; },
       });
     }
@@ -40,15 +42,24 @@ test('carregar o link com JavaScript oculta o token e não envia nenhum pedido',
   await new Promise(setImmediate);
   assert.deepEqual(replacements, ['/']);
   assert.deepEqual(requests, []);
-  assert.equal(element('confirmEmailButton').classList.contains('hidden'), false);
+  assert.equal(element('emailConfirmView').classList.contains('hidden'), false);
+  assert.equal(element('emailConfirmPassword').focused, true);
 });
 
-test('o botão confirma apenas uma vez e retorna o foco ao login', async () => {
+test('confirmação com a senha escolhida é enviada uma vez e volta ao login', async () => {
   const { element, requests } = loadConfirmation();
-  const button = element('confirmEmailButton');
-  await Promise.all([button.click(), button.click()]);
-  assert.deepEqual(requests, [['/api/auth/verify-email', 'POST', '{"token":"token-de-teste"}']]);
-  assert.equal(button.classList.contains('hidden'), true);
+  const form = element('emailConfirmForm');
+  const event = { preventDefault() {} };
+  element('emailConfirmPassword').value = 'senha-final-exemplo';
+  element('emailConfirmPasswordAgain').value = 'outra-senha-exemplo';
+  await form.submit(event);
+  assert.deepEqual(requests, []);
+  assert.equal(element('emailConfirmMessage').textContent, 'As senhas não conferem.');
+  element('emailConfirmPasswordAgain').value = 'senha-final-exemplo';
+  await Promise.all([form.submit(event), form.submit(event)]);
+  assert.deepEqual(requests, [['/api/auth/verify-email', 'POST', '{"token":"token-de-teste","password":"senha-final-exemplo"}']]);
+  assert.equal(form.wasReset, true);
+  assert.equal(element('emailConfirmView').classList.contains('hidden'), true);
   assert.equal(element('authMessage').textContent, 'E-mail confirmado.');
   assert.equal(element('emailInput').focused, true);
 });

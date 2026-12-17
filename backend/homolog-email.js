@@ -1,7 +1,9 @@
+import { BREVO_SEND_URL } from './email-provider-url.js';
+
 // Proteções do ensaio com Brevo. Não mudam produção, ambiente local nem
 // Previews comuns que não têm a configuração de homologação.
 const MODE_KEYS = ['HOMOLOG_EMAIL_MODE', 'HOMOLOG_EMAIL_RECIPIENT', 'REGISTRATION_PAUSED'];
-const BREVO_SEND_URL = 'https://api.brevo.com/v3/smtp/email';
+
 const EMAIL = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
 const VERCEL_HOST = /^[a-z0-9-]+\.vercel\.app$/;
 

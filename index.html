@@ -3,23 +3,25 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>TaskFlow | Gerenciador de Tarefas</title>
-  <meta name="description" content="Gerenciador de tarefas full stack com autenticação e dados por usuário.">
+  <title>NexoPlan | Gerenciador de Tarefas</title>
+  <meta name="description" content="Organize suas tarefas, acompanhe o progresso e mantenha sua lista vinculada à sua conta.">
+  <link rel="canonical" href="https://taskflow-backend-rosy.vercel.app/">
   <!-- Open Graph / social preview -->
   <meta property="og:type" content="website">
-  <meta property="og:site_name" content="TaskFlow">
+  <meta property="og:site_name" content="NexoPlan">
   <meta property="og:locale" content="pt_BR">
-  <meta property="og:title" content="TaskFlow | Gerenciador de Tarefas">
-  <meta property="og:description" content="Gerenciador de tarefas full stack com autenticação e dados por usuário.">
+  <meta property="og:title" content="NexoPlan | Gerenciador de Tarefas">
+  <meta property="og:description" content="Organize suas tarefas, acompanhe o progresso e mantenha sua lista vinculada à sua conta.">
   <meta property="og:url" content="https://taskflow-backend-rosy.vercel.app/">
-  <meta property="og:image" content="https://taskflow-backend-rosy.vercel.app/og-image.png">
+  <meta property="og:image" content="https://taskflow-backend-rosy.vercel.app/og-image.png?v=nexoplan">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="TaskFlow: gerenciador de tarefas full stack">
+  <meta property="og:image:alt" content="NexoPlan, gerenciador pessoal de tarefas. Ilustração de uma lista com três itens.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="TaskFlow | Gerenciador de Tarefas">
-  <meta name="twitter:description" content="Gerenciador de tarefas full stack com autenticação e dados por usuário.">
-  <meta name="twitter:image" content="https://taskflow-backend-rosy.vercel.app/og-image.png">
+  <meta name="twitter:title" content="NexoPlan | Gerenciador de Tarefas">
+  <meta name="twitter:description" content="Organize suas tarefas, acompanhe o progresso e mantenha sua lista vinculada à sua conta.">
+  <meta name="twitter:image:alt" content="NexoPlan, gerenciador pessoal de tarefas. Ilustração de uma lista com três itens.">
+  <meta name="twitter:image" content="https://taskflow-backend-rosy.vercel.app/og-image.png?v=nexoplan">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400&display=swap" rel="stylesheet">
@@ -49,7 +51,7 @@
         <path d="M92 232c14-8 28 8 42 0" stroke="#1c1a15" stroke-width="3" stroke-linecap="round"/>
       </svg>
     </div>
-    <span class="tag">TASKFLOW</span>
+    <span class="tag">NEXOPLAN</span>
     <h1>Entre na sua conta</h1>
     <p class="muted">Suas tarefas ficam vinculadas ao seu usuário.</p>
     <div class="auth-tabs">
@@ -68,8 +70,22 @@
     </form>
     <p id="privacyNotice" class="privacy-notice hidden">Seus dados são usados apenas para autenticação e funcionamento do serviço. Saiba mais na <a href="privacidade.html">Política de Privacidade</a>.</p>
     <p id="authMessage" class="message" aria-live="polite"></p>
-    <button id="confirmEmailButton" class="hidden" type="button" aria-describedby="authMessage">Confirmar meu e-mail</button>
     <button id="resendButton" class="filter hidden" type="button">Reenviar e-mail de confirmação</button>
+  </section>
+
+  <section id="emailConfirmView" class="auth-card hidden" aria-labelledby="emailConfirmTitle">
+    <h1 id="emailConfirmTitle">Defina a senha da sua conta</h1>
+    <p class="muted">Escolha sua senha para confirmar o e-mail e concluir o cadastro.</p>
+    <p class="field-hint" id="emailPasswordHint">Use pelo menos 12 caracteres.</p>
+    <form id="emailConfirmForm" class="auth-form">
+      <label for="emailConfirmPassword">Senha</label>
+      <input id="emailConfirmPassword" type="password" autocomplete="new-password" aria-describedby="emailPasswordHint" minlength="12" required>
+      <label for="emailConfirmPasswordAgain">Confirme a senha</label>
+      <input id="emailConfirmPasswordAgain" type="password" autocomplete="new-password" minlength="12" required>
+      <button id="confirmEmailButton" type="submit">Confirmar e definir senha</button>
+    </form>
+    <p id="emailConfirmMessage" class="message" aria-live="polite"></p>
+    <button id="emailConfirmBack" type="button" class="link-button">Voltar ao login</button>
   </section>
 
   <section id="passwordView" class="auth-card hidden">
@@ -94,7 +110,7 @@
     <div class="topbar">
       <div>
         <span class="tag">ORGANIZAÇÃO</span>
-        <h1>TaskFlow</h1>
+        <h1>NexoPlan</h1>
         <p id="welcomeText">Organize suas tarefas e acompanhe seu progresso.</p>
       </div>
       <div class="topbar-actions">
@@ -166,7 +182,7 @@
   </section>
 </main>
 <footer class="app-footer">
-  <span>TaskFlow</span>
+  <span>NexoPlan</span>
   <a href="termos.html">Termos de Uso</a>
   <a href="privacidade.html">Política de Privacidade</a>
 </footer>

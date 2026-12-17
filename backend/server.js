@@ -5,12 +5,12 @@ import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import { csrfOriginReferer } from './csrf-origin.js';
 import bcrypt from 'bcryptjs';
-import { generateTemporaryPassword, isStrongTemporaryPassword } from './temp-password.js';
+import { generateTemporaryPassword, isStrongTemporaryPassword, isValidPassword } from './temp-password.js';
 import jwt from 'jsonwebtoken';
 import pg from 'pg';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { verificationEnabled, verificationLink, registerForVerification, consumeToken, resendVerification, sendVerificationMail, sendExistingAccountNotice } from './email-verification.js';
+import { verificationEnabled, verificationLink, registerForVerification, completeVerification, resendVerification, sendVerificationMail, sendExistingAccountNotice } from './email-verification.js';
 
 import { homologEmailDecision } from './homolog-email.js';
 
@@ -100,8 +100,8 @@ app.get('/api/internal/maintenance/rate-limits', createRateLimitCleanup(pool));
 
 app.get('/health', (_req, res) => res.json({ status: 'ok', service: 'taskflow' }));
 
-const APP_NAME = 'TaskFlow';
-const NEUTRAL_REGISTER = 'Se o e-mail puder ser usado, enviamos um link de confirmação. Abra a mensagem (confira também o spam) para ativar a conta.';
+const APP_NAME = 'NexoPlan';
+const NEUTRAL_REGISTER = 'Se o e-mail puder ser usado, enviamos um link de confirmação. Abra a mensagem (confira também o spam) para definir sua senha e ativar a conta.';
 
 const NEUTRAL_RESEND = 'Se houver uma conta aguardando confirmação, enviamos um novo link.';
 
@@ -116,18 +116,24 @@ function guardHomologEmail(neutralResponse) {
   };
 }
 
+const ENROLLMENT_PASSWORD_ERROR = 'A senha deve ter pelo menos 12 caracteres e no máximo 72 bytes em UTF-8.';
+
+app.get('/api/auth/registration-options', (_req, res) => {
+  res.set('Cache-Control', 'no-store').json({ emailVerification: verificationEnabled() });
+});
+
 app.post('/api/auth/register', guardHomologEmail({ verification: true, message: NEUTRAL_REGISTER }), authRateLimit, asyncHandler(async (req, res) => {
   const name = String(req.body?.name || '').trim();
   const email = String(req.body?.email || '').trim().toLowerCase();
-  const password = String(req.body?.password || '');
-  if (name.length < 2 || !email.includes('@') || password.length < 12) {
-    return res.status(400).json({ error: 'Preencha nome, e-mail válido e senha com pelo menos 12 caracteres' });
-  }
   const verify = verificationEnabled();
+  if (name.length < 2 || !email.includes('@')) {
+    return res.status(400).json({ error: 'Preencha o nome e um e-mail válido.' });
+  }
   try {
-    // Calcula o hash antes de consultar o e-mail, independentemente de a conta já existir.
-    const passwordHash = await bcrypt.hash(password, 12);
     if (!verify) {
+      const password = req.body?.password;
+      if (!isValidPassword(password)) return res.status(400).json({ error: ENROLLMENT_PASSWORD_ERROR });
+      const passwordHash = await bcrypt.hash(password, 12);
       const { rows } = await pool.query(
         `INSERT INTO users (name,email,password_hash,role,active) VALUES ($1,$2,$3,'USER',true)
          RETURNING id,name,email,role,active`,
@@ -137,7 +143,7 @@ app.post('/api/auth/register', guardHomologEmail({ verification: true, message: 
       return res.cookie('taskflow_session', signUser(user), cookieOptions).status(201).json({ user });
     }
     // Verificação ativa: a conta nasce não verificada, sem sessão. Resposta idêntica para e-mail novo e já cadastrado.
-    const { token, existing } = await registerForVerification(pool, { name, email, passwordHash });
+    const { token, existing } = await registerForVerification(pool, { name, email });
     if (token) await sendVerificationMail(email, verificationLink(token), APP_NAME);
     else if (existing) await sendExistingAccountNotice(email, APP_NAME);
     return res.status(202).json({ verification: true, message: NEUTRAL_REGISTER });
@@ -150,10 +156,12 @@ app.post('/api/auth/register', guardHomologEmail({ verification: true, message: 
 
 app.post('/api/auth/verify-email', authRateLimit, asyncHandler(async (req, res) => {
   const token = String(req.body?.token || '');
-  if (!token || token.length > 200 || !(await consumeToken(pool, token))) {
+  const password = req.body?.password;
+  if (!isValidPassword(password)) return res.status(400).json({ error: ENROLLMENT_PASSWORD_ERROR });
+  if (!token || token.length > 200 || !(await completeVerification(pool, token, await bcrypt.hash(password, 12)))) {
     return res.status(400).json({ error: 'Link inválido ou expirado. Peça um novo link de confirmação.' });
   }
-  res.json({ ok: true, message: 'E-mail confirmado. Agora você já pode entrar.' });
+  res.json({ ok: true, message: 'E-mail confirmado e senha definida. Agora você já pode entrar.' });
 }));
 
 app.post('/api/auth/resend-verification', guardHomologEmail({ message: NEUTRAL_RESEND }), authRateLimit, asyncHandler(async (req, res) => {
@@ -192,22 +200,26 @@ app.post('/api/auth/logout', (_req, res) => {
 });
 
 app.post('/api/auth/change-password', authRateLimit, requireAuth, asyncHandler(async (req, res) => {
-  const currentPassword = String(req.body?.current_password || '');
-  const newPassword = String(req.body?.new_password || '');
-  if (newPassword.length < 12) return res.status(400).json({ error: 'A nova senha precisa de pelo menos 12 caracteres' });
-  if (newPassword === currentPassword) return res.status(400).json({ error: 'A nova senha precisa ser diferente da senha temporária' });
+  const currentPassword = typeof req.body?.current_password === 'string' ? req.body.current_password : '';
+  const newPassword = req.body?.new_password;
+  if (!isValidPassword(newPassword)) return res.status(400).json({ error: 'A nova senha deve ter pelo menos 12 caracteres e no máximo 72 bytes em UTF-8' });
   const { rows: found } = await pool.query('SELECT id,name,email,role,active,password_hash,auth_version FROM users WHERE id=$1', [req.user.sub]);
   const current = found[0];
-  if (!current || !(await bcrypt.compare(currentPassword, current.password_hash))) {
-    return res.status(401).json({ error: 'Senha atual incorreta' });
+  if (!current || !current.active || current.auth_version !== (req.user.av ?? 1) || !(await bcrypt.compare(currentPassword, current.password_hash))) {
+    return res.status(401).json({ error: 'Senha atual incorreta ou sessão inválida' });
+  }
+  if (await bcrypt.compare(newPassword, current.password_hash)) {
+    return res.status(400).json({ error: 'A nova senha precisa ser diferente da senha atual' });
   }
   const passwordHash = await bcrypt.hash(newPassword, 12);
   const { rows: updated } = await pool.query(
     `UPDATE users SET password_hash=$1, must_change_password=false, auth_version=auth_version+1
-     WHERE id=$2 RETURNING id,name,email,role,active,must_change_password,auth_version`,
-    [passwordHash, current.id]
+     WHERE id=$2 AND auth_version=$3 AND active
+     RETURNING id,name,email,role,active,must_change_password,auth_version`,
+    [passwordHash, current.id, current.auth_version]
   );
   const fresh = updated[0];
+  if (!fresh) return res.status(401).json({ error: 'Sessão inválida ou expirada' });
   // A nova sessão já nasce na auth_version atual; todas as anteriores morrem.
   res.cookie('taskflow_session', signUser(fresh), cookieOptions).json({ user: { id: fresh.id, name: fresh.name, email: fresh.email, role: fresh.role, active: fresh.active, must_change_password: fresh.must_change_password } });
 }));
@@ -262,19 +274,51 @@ app.delete('/api/tasks/:id', requireAuth, asyncHandler(async (req, res) => {
   res.status(204).end();
 }));
 
-app.delete('/api/account', requireAuth, asyncHandler(async (req, res) => {
+// As duas operações que podem remover administradores ativos usam o mesmo
+// lock de transação. A contagem vem depois do lock, em snapshot novo.
+async function withAdminInvariant(work) {
   const client = await pool.connect();
   try {
-    await client.query('BEGIN');
-    await client.query('DELETE FROM tasks WHERE user_id=$1', [req.user.sub]);
-    await client.query('DELETE FROM users WHERE id=$1', [req.user.sub]);
+    await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+    await client.query('SELECT pg_advisory_xact_lock(839483211, 1)');
+    const outcome = await work(client);
     await client.query('COMMIT');
+    return outcome;
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
   } finally {
     client.release();
   }
+}
+
+async function isLastActiveAdmin(client, user) {
+  if (user.role !== 'ADMIN' || !user.active) return false;
+  const { rows } = await client.query("SELECT COUNT(*)::int n FROM users WHERE role='ADMIN' AND active");
+  return rows[0].n <= 1;
+}
+
+async function findCurrentSessionUser(client, req) {
+  const { rows } = await client.query(
+    'SELECT id,role,active,must_change_password,auth_version FROM users WHERE id=$1 FOR UPDATE',
+    [req.user.sub]
+  );
+  const actor = rows[0];
+  return actor?.active && !actor.must_change_password && actor.auth_version === (req.user.av ?? 1) ? actor : null;
+}
+
+app.delete('/api/account', requireAuth, asyncHandler(async (req, res) => {
+  const outcome = await withAdminInvariant(async (client) => {
+    const actor = await findCurrentSessionUser(client, req);
+    if (!actor) return { status: 401, error: 'Sessão inválida ou expirada' };
+    if (await isLastActiveAdmin(client, actor)) {
+      return { status: 409, error: 'Não é possível excluir o último administrador ativo' };
+    }
+    await client.query('DELETE FROM tasks WHERE user_id=$1', [actor.id]);
+    await client.query('DELETE FROM users WHERE id=$1', [actor.id]);
+    return { status: 204 };
+  });
+  if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
   res.clearCookie('taskflow_session', { ...cookieOptions, maxAge: undefined }).status(204).end();
 }));
 
@@ -292,19 +336,29 @@ app.get('/api/admin/users', requireAuth, requireAdmin, asyncHandler(async (_req,
 }));
 
 app.patch('/api/admin/users/:id', requireAuth, requireAdmin, asyncHandler(async (req, res) => {
-  const active = Boolean(req.body?.active);
+  const active = req.body?.active;
+  if (typeof active !== 'boolean') return res.status(400).json({ error: 'Informe o status da conta' });
   if (String(req.params.id) === String(req.user.sub)) {
     return res.status(400).json({ error: 'Sua própria conta não pode ser alterada pelo painel' });
   }
-  const { rows: found } = await pool.query('SELECT id,role,active FROM users WHERE id=$1', [req.params.id]);
-  const target = found[0];
-  if (!target) return res.status(404).json({ error: 'Usuário não encontrado' });
-  if (target.role === 'ADMIN' && target.active && !active) {
-    const { rows: admins } = await pool.query("SELECT COUNT(*)::int n FROM users WHERE role='ADMIN' AND active");
-    if (admins[0].n <= 1) return res.status(409).json({ error: 'Não é possível desativar o último administrador ativo' });
-  }
-  const { rows } = await pool.query('UPDATE users SET active=$1 WHERE id=$2 RETURNING id,name,email,role,active,created_at', [active, req.params.id]);
-  res.json({ user: rows[0] });
+  const outcome = await withAdminInvariant(async (client) => {
+    const actor = await findCurrentSessionUser(client, req);
+    if (!actor) return { status: 401, error: 'Sessão inválida ou expirada' };
+    if (actor.role !== 'ADMIN') return { status: 403, error: 'Acesso restrito ao administrador' };
+    const { rows: found } = await client.query('SELECT id,role,active FROM users WHERE id=$1 FOR UPDATE', [req.params.id]);
+    const target = found[0];
+    if (!target) return { status: 404, error: 'Usuário não encontrado' };
+    if (!active && await isLastActiveAdmin(client, target)) {
+      return { status: 409, error: 'Não é possível desativar o último administrador ativo' };
+    }
+    const { rows } = await client.query(
+      'UPDATE users SET active=$1 WHERE id=$2 RETURNING id,name,email,role,active,created_at',
+      [active, target.id]
+    );
+    return { user: rows[0] };
+  });
+  if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
+  res.json({ user: outcome.user });
 }));
 
 // Recuperação segura sem e-mail: o admin gera uma senha temporária exclusiva.
@@ -321,7 +375,7 @@ app.post('/api/admin/users/:id/reset-password', requireAuth, requireAdmin, async
   // Senha digitada pelo admin (opcional): nunca é devolvida na resposta.
   const supplied = req.body?.temporary_password;
   if (supplied !== undefined && !isStrongTemporaryPassword(supplied)) {
-    return res.status(400).json({ error: 'A senha temporária precisa ter de 16 a 128 caracteres, com maiúscula, minúscula, número e símbolo' });
+    return res.status(400).json({ error: 'A senha temporária deve ter pelo menos 16 caracteres e no máximo 72 bytes em UTF-8, com maiúscula, minúscula, número e símbolo' });
   }
   const temp = supplied ?? generateTemporaryPassword();
   const { rows } = await pool.query(
@@ -381,7 +435,7 @@ async function bootstrapDemoUsers() {
     { name: 'Usuário Demo', email: process.env.USER_EMAIL, password: process.env.USER_PASSWORD, role: 'USER' }
   ];
   for (const entry of entries) {
-    if (!entry.email || !entry.password || entry.password.length < 12) throw new Error('Bootstrap credentials are missing or invalid');
+    if (!entry.email || !isValidPassword(entry.password)) throw new Error('Bootstrap credentials are missing or invalid');
     const existing = await pool.query('SELECT id FROM users WHERE lower(email)=lower($1)', [entry.email]);
     if (!existing.rowCount) {
       const hash = await bcrypt.hash(entry.password, 12);

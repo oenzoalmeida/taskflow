@@ -1,6 +1,10 @@
 // Verificação de e-mail no cadastro público (Brevo, API transacional, sem dependência nova).
 // A chave vem só de variável de ambiente; nada sensível vai a log, resposta ou repositório.
 import { createHash, randomBytes } from 'node:crypto';
+import { emailProviderUrl } from './email-provider-url.js';
+
+// Nenhuma senha escolhida no cadastro público pode autenticar uma conta pendente.
+const PENDING_PASSWORD_MARKER = '!pending-email-verification!';
 
 export const TOKEN_TTL_MINUTES = 24 * 60;
 export const RESEND_COOLDOWN_SECONDS = 60;
@@ -19,12 +23,17 @@ export function verificationLink(token, env = process.env) {
 }
 
 async function sendBrevo({ to, subject, text }, env = process.env) {
-  const url = env.BREVO_API_URL || 'https://api.brevo.com/v3/smtp/email';
+  const url = emailProviderUrl(env);
+  if (!url) {
+    console.warn('envio de e-mail bloqueado: destino do provedor inválido');
+    return false;
+  }
   try {
     const res = await fetch(url, {
       method: 'POST',
+      redirect: 'error',
       headers: { 'api-key': env.BREVO_API_KEY.trim(), accept: 'application/json', 'content-type': 'application/json' },
-      body: JSON.stringify({ sender: { name: env.MAIL_FROM_NAME || 'TaskFlow', email: env.MAIL_FROM.trim() }, to: [{ email: to }], subject, textContent: text }),
+      body: JSON.stringify({ sender: { name: env.MAIL_FROM_NAME || 'NexoPlan', email: env.MAIL_FROM.trim() }, to: [{ email: to }], subject, textContent: text }),
       signal: AbortSignal.timeout(8000)
     });
     if (!res.ok) console.warn(`envio de e-mail recusado pelo provedor (HTTP ${res.status})`);
@@ -39,7 +48,7 @@ export function sendVerificationMail(to, link, appName, env = process.env) {
   return sendBrevo({
     to,
     subject: `Confirme seu e-mail no ${appName}`,
-    text: `Você criou uma conta no ${appName}.\n\nAbra o link abaixo para confirmar este e-mail. Ele vale por 24 horas e funciona uma única vez:\n\n${link}\n\nSe não foi você, ignore esta mensagem: a conta não será ativada.`
+    text: `Foi solicitado um cadastro no ${appName}.\n\nAbra o link abaixo para definir sua senha e confirmar este e-mail. Ele vale por 24 horas e funciona uma única vez:\n\n${link}\n\nSe não foi você, ignore esta mensagem: a conta não será ativada.`
   }, env);
 }
 
@@ -73,7 +82,7 @@ async function inTransaction(pool, work) {
 
 async function lockUserByEmail(client, email) {
   const { rows } = await client.query(
-    'SELECT id, email_verified, active FROM users WHERE lower(email)=lower($1) LIMIT 1 FOR UPDATE',
+    'SELECT id, email_verified, active, role FROM users WHERE lower(email)=lower($1) LIMIT 1 FOR UPDATE',
     [email]
   );
   return rows[0];
@@ -92,14 +101,14 @@ async function issueToken(client, userId) {
   return token;
 }
 
-export function registerForVerification(pool, { name, email, passwordHash }) {
+export function registerForVerification(pool, { name, email }) {
   return inTransaction(pool, async client => {
     let user = await lockUserByEmail(client, email);
     if (!user) {
       const { rows } = await client.query(
         `INSERT INTO users (name,email,password_hash,role,active,email_verified) VALUES ($1,$2,$3,'USER',true,false)
          ON CONFLICT (email) DO NOTHING RETURNING id`,
-        [name, email, passwordHash]
+        [name, email, PENDING_PASSWORD_MARKER]
       );
       if (rows[0]) return { token: await issueToken(client, rows[0].id) };
 
@@ -108,10 +117,10 @@ export function registerForVerification(pool, { name, email, passwordHash }) {
     }
     if (!user) return {};
     if (user.email_verified) return { existing: true };
-    if (!user.active) return {};
+    if (!user.active || user.role !== 'USER') return {};
 
-    // Um novo cadastro pendente substitui credenciais e link juntos.
-    await client.query('UPDATE users SET name=$1, password_hash=$2 WHERE id=$3', [name, passwordHash, user.id]);
+    // Um novo cadastro pendente atualiza o nome e o link, nunca define a senha.
+    await client.query('UPDATE users SET name=$1, password_hash=$2 WHERE id=$3', [name, PENDING_PASSWORD_MARKER, user.id]);
     return { token: await issueToken(client, user.id) };
   });
 }
@@ -119,7 +128,7 @@ export function registerForVerification(pool, { name, email, passwordHash }) {
 export function resendVerification(pool, email) {
   return inTransaction(pool, async client => {
     const user = await lockUserByEmail(client, email);
-    if (!user?.active || user.email_verified) return null;
+    if (!user?.active || user.email_verified || user.role !== 'USER') return null;
     const { rows } = await client.query(
       `SELECT 1 FROM email_verifications
        WHERE user_id=$1 AND created_at > statement_timestamp() - make_interval(secs => $2) LIMIT 1`,
@@ -129,17 +138,17 @@ export function resendVerification(pool, email) {
   });
 }
 
-export function consumeToken(pool, token) {
+export function completeVerification(pool, token, passwordHash) {
   return inTransaction(pool, async client => {
     const tokenHash = hashToken(token);
     // O subselect só identifica a conta. O lock é sempre no usuário antes do token.
     const { rows: [user] } = await client.query(
-      `SELECT id, email_verified, active FROM users
+      `SELECT id, email_verified, active, role FROM users
        WHERE id=(SELECT user_id FROM email_verifications WHERE token_hash=$1)
        FOR UPDATE`,
       [tokenHash]
     );
-    if (!user?.active || user.email_verified) return null;
+    if (!user?.active || user.email_verified || user.role !== 'USER') return null;
 
     // Revalida sob o lock: o cadastro ou reenvio anterior pode ter invalidado o link durante a espera.
     const { rowCount } = await client.query(
@@ -148,7 +157,10 @@ export function consumeToken(pool, token) {
       [tokenHash, user.id]
     );
     if (!rowCount) return null;
-    await client.query('UPDATE users SET email_verified=true WHERE id=$1', [user.id]);
+    await client.query(
+      'UPDATE users SET password_hash=$1, email_verified=true, must_change_password=false, auth_version=auth_version+1 WHERE id=$2',
+      [passwordHash, user.id]
+    );
     return user.id;
   });
 }

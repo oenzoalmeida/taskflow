@@ -59,7 +59,7 @@ jobs:
         working-directory: backend
         run: npm ci
       - name: Security regression tests
-        run: node --test security.test.js maintenance.test.js
+        run: node --test security.test.js maintenance.test.js email-provider-url.test.js
         working-directory: backend
       - name: Provision authentication limiter
         working-directory: backend
@@ -185,7 +185,7 @@ jobs:
       - name: Papeis app/migrator (minimo privilegio)
         run: bash ci/roles.sh taskflow_test taskflow_app taskflow_migrator postgres
       - name: Security regression tests
-        run: node --test security.test.js maintenance.test.js
+        run: node --test security.test.js maintenance.test.js email-provider-url.test.js
         working-directory: backend
       - name: Provision authentication limiter
         working-directory: backend

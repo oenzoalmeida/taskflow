@@ -21,10 +21,26 @@ publica os PRs anteriores. O deploy automático deste rascunho está desativado.
 4. Depois de conferir os alvos, libere com `REGISTRATION_PAUSED=false`, só
    em Preview. Não permita acesso público para executar o teste.
    Use uma conta sintética para checar que abrir o link não ativa a conta,
-   a entrada ainda é negada antes do clique em Confirmar, funciona depois
-   dele e o link não pode ser reutilizado. Não registre o token nem a
+   a conta não permite entrada antes de o titular definir a senha e confirmar,
+   e que a entrada com essa senha funciona depois e o link não pode ser reutilizado. Não registre o token nem a
    URL completa. Pause novamente ao encerrar o ensaio.
 
 As verificações automatizadas usam remetente e destinatários fictícios, banco
 PostgreSQL descartável e um servidor local no lugar do Brevo. Elas não
 substituem o ensaio real de entrega para a caixa autorizada.
+
+### Critérios antes de liberar o ensaio real
+
+- Confirme no Neon a identidade do projeto, branch e banco; uma resposta HTTP
+  de saúde não comprova acesso ao PostgreSQL. Confira a estrutura de `users`,
+  `tasks`, `auth_rate_limit` e `email_verifications` e que não há dados reais.
+- Confira o login efetivo que o Preview usa, sem recuperar nem divulgar a URL
+  de conexão. O papel de runtime não deve ser proprietário das tabelas, ter
+  privilégios administrativos ou herdar um papel administrativo. Separe o
+  papel de migração; valide leitura e escrita necessárias e ausência de
+  privilégios de DDL em ambiente descartável.
+- Confirme que a credencial Brevo é exclusiva para o ensaio e documente o
+  escopo de envio disponível na conta. Aceitação HTTP do provedor não é prova
+  de entrega. Só registre sucesso após a mensagem aparecer na caixa de teste
+  autorizada. Não ative a prévia ou faça envios apenas por haver variáveis
+  cadastradas.

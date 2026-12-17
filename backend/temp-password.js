@@ -14,10 +14,16 @@ export function generateTemporaryPassword(length = 20) {
   return chars.join('');
 }
 
-// Senha temporária digitada pelo admin (ex.: preenchida a partir do cofre):
-// 16 a 128 caracteres, com maiúscula, minúscula, dígito e símbolo.
+// bcrypt considera apenas os primeiros 72 bytes. Não normalize, apare ou
+// trunque senhas; valide antes de gerar um novo hash.
+export function isValidPassword(value) {
+  return typeof value === 'string' && value.length >= 12 && Buffer.byteLength(value, 'utf8') <= 72;
+}
+
+// Senha temporária digitada pelo admin: mínimo de 16 caracteres, dentro do
+// limite do bcrypt, com maiúscula, minúscula, dígito e símbolo.
 export function isStrongTemporaryPassword(value) {
-  return typeof value === 'string'
-    && value.length >= 16 && value.length <= 128
+  return isValidPassword(value)
+    && value.length >= 16
     && /[A-Z]/.test(value) && /[a-z]/.test(value) && /[0-9]/.test(value) && /[^A-Za-z0-9]/.test(value);
 }

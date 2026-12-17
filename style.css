@@ -297,3 +297,9 @@ body {
 .confirm-actions .danger-link:disabled { opacity:.45; cursor:not-allowed; }
 .account-card .danger-link { color:#b42318; border:1px solid #b42318; border-radius:999px; padding:9px 14px; }
 .account-card .danger-link { margin-top:12px; }
+
+/* Em celulares baixos, priorize o formulário; a ilustração é decorativa. */
+@media (max-width: 480px) and (max-height: 650px) {
+  #authView .auth-art { display: none; }
+  .container:has(#authView:not(.hidden)) { padding-top: 16px; }
+}

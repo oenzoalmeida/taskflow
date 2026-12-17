@@ -93,6 +93,8 @@ test('5. change-password rejeita senha fraca (<12) e igual à temporária', asyn
   const login = await api('/api/auth/login', { method: 'POST', body: { email: 't-admin@example.com', password: TEMP } });
   const weak = await api('/api/auth/change-password', { method: 'POST', cookie: login.cookie, body: { current_password: TEMP, new_password: 'curta' } });
   assert.equal(weak.status, 400);
+  const overBytes = await api('/api/auth/change-password', { method: 'POST', cookie: login.cookie, body: { current_password: TEMP, new_password: 'é'.repeat(37) } });
+  assert.equal(overBytes.status, 400);
   const same = await api('/api/auth/change-password', { method: 'POST', cookie: login.cookie, body: { current_password: TEMP, new_password: TEMP } });
   assert.equal(same.status, 400);
 });
@@ -130,6 +132,11 @@ test('7. não desativa o último ADMIN ativo; desativa quando há outro; sessão
   // desativar a própria conta pelo painel é bloqueado (400), independente de quantos admins restam.
   const last = await api(`/api/admin/users/${ids[0]}`, { method: 'PATCH', cookie: adminLogin.cookie, body: { active: false } });
   assert.equal(last.status, 400); // própria conta pelo painel = 400
+  const deletion = await api('/api/account', { method: 'DELETE', cookie: adminLogin.cookie });
+  assert.equal(deletion.status, 409);
+  const stillActive = await api('/api/auth/me', { cookie: adminLogin.cookie });
+  assert.equal(stillActive.status, 200);
+  assert.equal(stillActive.json.user.active, true);
 });
 
 test('8. conta USER normal sem flag acessa rotas normalmente', async () => {

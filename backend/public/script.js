@@ -50,6 +50,7 @@ const passwordSubmit = $('passwordSubmit');
 const passwordMessage = $('passwordMessage');
 
 let mode = 'login';
+let verificationRegistration = false;
 let user = null;
 let tasks = [];
 let currentFilter = 'all';
@@ -84,17 +85,25 @@ function clearTaskError() {
   taskError.textContent = '';
 }
 
-function setMode(next) {
+function setMode(next, { preserveMessage = false } = {}) {
   mode = next;
-  resendButton.classList.add('hidden');
   const register = mode === 'register';
   loginTab.classList.toggle('active', !register);
   registerTab.classList.toggle('active', register);
   nameInput.classList.toggle('hidden', !register);
+  const emailOnly = register && verificationRegistration;
+  passwordInput.classList.toggle('hidden', emailOnly);
+  passwordInput.disabled = emailOnly;
+  passwordInput.required = !emailOnly;
+  passwordInput.closest('.pw-field')?.classList.toggle('hidden', emailOnly);
   passwordHint.classList.toggle('hidden', !register);
+  passwordHint.textContent = emailOnly
+    ? 'Você vai definir a senha pelo link que chegar no seu e-mail.'
+    : 'Use pelo menos 12 caracteres.';
+  resendButton.classList.toggle('hidden', !verificationRegistration || register);
   passwordInput.autocomplete = register ? 'new-password' : 'current-password';
   authSubmit.textContent = register ? 'Criar conta' : 'Entrar';
-  authMessage.textContent = '';
+  if (!preserveMessage) authMessage.textContent = '';
 }
 
 loginTab.addEventListener('click', () => setMode('login'));
@@ -105,11 +114,14 @@ authForm.addEventListener('submit', async (event) => {
   authMessage.textContent = '';
   authSubmit.disabled = true;
   try {
-    const body = { email: emailInput.value.trim(), password: passwordInput.value };
+    const body = { email: emailInput.value.trim() };
     if (mode === 'register') body.name = nameInput.value.trim();
+    if (mode !== 'register' || !verificationRegistration) body.password = passwordInput.value;
     const data = await api(`/api/auth/${mode === 'register' ? 'register' : 'login'}`, { method: 'POST', body: JSON.stringify(body) });
     if (data.verification) {
       // Verificação de e-mail ativa: não há sessão até confirmar. Resposta igual para e-mail novo ou já cadastrado.
+      verificationRegistration = true;
+      passwordInput.value = '';
       setMode('login');
       authMessage.textContent = data.message;
       return;
@@ -118,7 +130,7 @@ authForm.addEventListener('submit', async (event) => {
     await enterApp();
   } catch (error) {
     authMessage.textContent = error.message;
-    resendButton.classList.toggle('hidden', error.code !== 'EMAIL_NOT_VERIFIED');
+    resendButton.classList.toggle('hidden', !verificationRegistration && error.code !== 'EMAIL_NOT_VERIFIED');
   } finally {
     authSubmit.disabled = false;
   }
@@ -149,27 +161,54 @@ resendButton.addEventListener('click', async () => {
   }
 });
 
-// Abrir o link apenas prepara a confirmação. Até leitores que executam JavaScript
-// deixam o cadastro pendente enquanto não houver ação no botão.
+// Abrir o link só mostra o formulário. A ativação depende de um envio explícito
+// com a senha escolhida pela pessoa que recebeu o link.
 function prepareEmailConfirmation() {
-  const token = new URLSearchParams(location.search).get('verificar');
+  let token = new URLSearchParams(location.search).get('verificar');
   if (!token) return false;
+  verificationRegistration = true;
   history.replaceState(null, '', location.pathname);
-  const button = $('confirmEmailButton');
-  authView.classList.remove('hidden');
-  authMessage.textContent = 'Para ativar sua conta, confirme seu e-mail abaixo.';
-  button.classList.remove('hidden');
-  button.addEventListener('click', async () => {
-    if (button.disabled) return;
-    button.disabled = true;
+  const view = $('emailConfirmView');
+  const form = $('emailConfirmForm');
+  const password = $('emailConfirmPassword');
+  const repeated = $('emailConfirmPasswordAgain');
+  const message = $('emailConfirmMessage');
+  const submit = $('confirmEmailButton');
+  const back = $('emailConfirmBack');
+  authView.classList.add('hidden');
+  view.classList.remove('hidden');
+  password.focus();
+  function returnToLogin(note = '') {
+    token = '';
+    form.reset();
+    view.classList.add('hidden');
+    setMode('login');
+    authView.classList.remove('hidden');
+    authMessage.textContent = note;
+    emailInput.focus();
+  }
+  back.addEventListener('click', () => returnToLogin(), { once: true });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (submit.disabled || !token) return;
+    if (password.value !== repeated.value) {
+      message.textContent = 'As senhas não conferem.';
+      repeated.focus();
+      return;
+    }
+    submit.disabled = true;
+    back.disabled = true;
+    message.textContent = '';
     try {
-      const data = await api('/api/auth/verify-email', { method: 'POST', body: JSON.stringify({ token }) });
-      button.classList.add('hidden');
-      authMessage.textContent = data.message;
-      emailInput.focus();
+      const data = await api('/api/auth/verify-email', {
+        method: 'POST', body: JSON.stringify({ token, password: password.value })
+      });
+      returnToLogin(data.message);
     } catch (error) {
-      authMessage.textContent = error.message;
-      button.disabled = false;
+      message.textContent = error.message;
+    } finally {
+      submit.disabled = false;
+      back.disabled = false;
     }
   });
   return true;
@@ -177,6 +216,10 @@ function prepareEmailConfirmation() {
 
 async function restoreSession() {
   if (prepareEmailConfirmation()) return;
+  void api('/api/auth/registration-options').then(data => {
+    verificationRegistration = data.emailVerification === true;
+    setMode(mode, { preserveMessage: true });
+  }).catch(() => {});
   try {
     const data = await api('/api/auth/me');
     user = data.user;
@@ -445,15 +488,26 @@ adminButton.addEventListener('click', async () => {
   adminArea.classList.remove('hidden');
   try {
     const [overview, users] = await Promise.all([api('/api/admin/overview'), api('/api/admin/users')]);
-    $('adminStats').innerHTML = `
-      <div class="stat-card"><strong>${overview.users.total}</strong><span>usuários</span></div>
-      <div class="stat-card"><strong>${overview.users.active}</strong><span>usuários ativos</span></div>
-      <div class="stat-card"><strong>${overview.tasks.total}</strong><span>${pluralPt(overview.tasks.total, 'tarefa', 'tarefas')}</span></div>
-      <div class="stat-card"><strong>${overview.tasks.completed}</strong><span>${pluralPt(overview.tasks.completed, 'concluída', 'concluídas')}</span></div>`;
+    const cards = [
+      [overview.users.total, 'usuários'],
+      [overview.users.active, 'usuários ativos'],
+      [overview.tasks.total, pluralPt(overview.tasks.total, 'tarefa', 'tarefas')],
+      [overview.tasks.completed, pluralPt(overview.tasks.completed, 'concluída', 'concluídas')]
+    ].map(([value, label]) => {
+      const card = document.createElement('div');
+      card.className = 'stat-card';
+      const number = document.createElement('strong');
+      number.textContent = String(value);
+      const caption = document.createElement('span');
+      caption.textContent = label;
+      card.append(number, caption);
+      return card;
+    });
+    $('adminStats').replaceChildren(...cards);
     renderUsers(users.users);
   } catch (error) {
-    $('adminStats').innerHTML = '';
-    $('usersTable').innerHTML = '';
+    $('adminStats').replaceChildren();
+    $('usersTable').replaceChildren();
     showTaskError(error.message);
   }
 });
@@ -473,12 +527,30 @@ function renderUsers(users) {
     input.setAttribute('aria-label', 'Senha temporária definida pelo administrador (opcional)');
     $('usersTable').closest('table').before(input);
   }
-  $('usersTable').innerHTML = '';
+  $('usersTable').replaceChildren();
   users.forEach(item => {
     const tr = document.createElement('tr');
     const isSelf = user && String(item.id) === String(user.id);
-    const action = isSelf ? '—' : `<button class="secondary user-toggle" data-id="${item.id}" data-active="${item.active}">${item.active ? 'Desativar' : 'Ativar'}</button> <button class="secondary user-reset" data-id="${item.id}">Redefinir senha</button>`;
-    tr.innerHTML = `<td>${escapeHtml(item.name)}</td><td>${escapeHtml(item.email)}</td><td>${item.role === 'ADMIN' ? 'Administrador' : 'Usuário'}</td><td>${item.active ? 'Ativo' : 'Inativo'}</td><td>${action}</td>`;
+    for (const value of [item.name, item.email, item.role === 'ADMIN' ? 'Administrador' : 'Usuário', item.active ? 'Ativo' : 'Inativo']) {
+      tr.insertCell().textContent = String(value ?? '');
+    }
+    const actions = tr.insertCell();
+    if (isSelf) {
+      actions.textContent = 'Você';
+    } else {
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'secondary user-toggle';
+      toggle.dataset.id = String(item.id);
+      toggle.dataset.active = String(item.active);
+      toggle.textContent = item.active ? 'Desativar' : 'Ativar';
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'secondary user-reset';
+      reset.dataset.id = String(item.id);
+      reset.textContent = 'Redefinir senha';
+      actions.append(toggle, document.createTextNode(' '), reset);
+    }
     $('usersTable').appendChild(tr);
   });
   document.querySelectorAll('.user-toggle').forEach(button => button.addEventListener('click', async () => {
@@ -518,10 +590,6 @@ function showNotice(text) {
 
 function showTempPassword(email, password) {
   showNotice(`Senha temporária de ${email}: ${password}. Aparece só agora e some em 60 segundos. A pessoa precisa trocá-la no primeiro acesso.`);
-}
-
-function escapeHtml(value) {
-  return String(value).replace(/[&<>'"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[char]);
 }
 
 restoreSession();

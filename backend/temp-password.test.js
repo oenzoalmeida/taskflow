@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateTemporaryPassword } from './temp-password.js';
+import { generateTemporaryPassword, isStrongTemporaryPassword, isValidPassword } from './temp-password.js';
 
 test('senha temporária tem tamanho, variedade e é única', () => {
   const seen = new Set();
@@ -15,7 +15,16 @@ test('senha temporária tem tamanho, variedade e é única', () => {
 test('rejeita tamanho curto demais', () => {
   assert.ok(generateTemporaryPassword(12).length === 12);
 });
-import { isStrongTemporaryPassword } from './temp-password.js';
+test('o comprimento de senhas novas respeita o limite UTF-8 do bcrypt', () => {
+  const valid = 'A1!a' + 'é'.repeat(34);
+  assert.equal(Buffer.byteLength(valid, 'utf8'), 72);
+  assert.equal(isValidPassword(valid), true);
+  assert.equal(isStrongTemporaryPassword(valid), true);
+  assert.equal(isValidPassword(valid + 'a'), false);
+  assert.equal(isStrongTemporaryPassword(valid + 'a'), false);
+  assert.equal(isValidPassword('a'.repeat(11)), false);
+});
+
 test('valida senha temporária digitada pelo admin', () => {
   assert.equal(isStrongTemporaryPassword(generateTemporaryPassword()), true);
   for (const bad of ['', 'curta1!A', 'semsimbolo1234567ABC', 'SEMMINUSCULA1234!!!!', 'semmaiuscula1234!!!!', 'SemDigitosAqui!!!!!!!', null, undefined, 1234, 'A1!a'.repeat(40)]) {
